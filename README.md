@@ -1,36 +1,60 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Lensa26 — Event Photo Booth Real-Time (26 Desember 2026)
 
-## Getting Started
+Aplikasi web full-stack **Event Photo Booth** berbasis format **JPG (`image/jpeg`)** end-to-end untuk acara **26 Desember 2026**. Dibangun dengan **Next.js App Router**, **TypeScript**, **Tailwind CSS**, **Prisma ORM**, **TiDB (MySQL-compatible)**, dan **Cloudinary**.
 
-First, run the development server:
+## Arsitektur Peran & Halaman
 
+1. **USER (Publik)** — `/` (atau `/galeri`) & `/qr`
+   - Akses terbuka tanpa login (read-only).
+   - Menampilkan galeri foto JPG terbaru secara real-time (polling 5 detik), sesi twibbon aktif, pencarian kode antrean/jam, filter per sesi, tombol **Unduh JPG** resolusi HD, dan modal/halaman **QR Code Event**.
+2. **PANITIA (Outdoor Capture)** — `/panitia`
+   - Terproteksi autentikasi peran `PANITIA` atau `ADMIN`.
+   - Pengambilan foto langsung dari kamera HP/webcam (`CEKREK (.JPG)`) atau unggah file `.jpg` dari kamera DSLR, dikonversi ke `1080×1440` JPG berkualitas cetak, lalu dikirim ke `/api/photos/upload` (Cloudinary + TiDB).
+3. **ADMIN (Indoor Twibbon, Cetak & Manajemen)** — `/admin` & `/login`
+   - Terproteksi autentikasi peran `ADMIN` di `src/proxy.ts` dan server route.
+   - Antrean foto real-time (`MENUNGGU_TWIBBON` → `SIAP_CETAK` → `SELESAI_CETAK`).
+   - **Editor Twibbon HTML5 Canvas**: zoom, geser horizontal/vertikal, rotasi `-90°/+90°`, pilih preset frame (`Gala Navy`, `Teal Modern`, `Klasik Putih`) atau PNG transparan custom dari sesi, lalu ekspor ke file `.JPG` siap cetak.
+   - Manajemen sesi twibbon, kontrol visibilitas galeri publik, dan QR Code event.
+
+---
+
+## Langkah Setup & Menjalankan Aplikasi
+
+### 1. Install Dependencies
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2. Konfigurasi Environment (`.env`)
+Salin `.env.example` menjadi `.env`:
+```bash
+cp .env.example .env
+```
+Lengkapi variabel berikut di `.env`:
+- `DATABASE_URL`: String koneksi TiDB Serverless / MySQL (`mysql://user:pass@host:4000/dbname?sslaccept=strict`).
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: Kredensial dari dashboard Cloudinary.
+- `AUTH_SESSION_SECRET`: String acak minimal 32 karakter untuk signing cookie JWT.
+- `SEED_ADMIN_*` & `SEED_PANITIA_*`: Kredensial akun awal yang otomatis dibuat saat pertama kali aplikasi mengakses database.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 3. Push Schema Prisma ke TiDB
+```bash
+npx prisma generate
+npx prisma db push
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 4. Jalankan Development Server
+```bash
+npm run dev
+```
+Buka `http://localhost:3000`:
+- Galeri Publik: `http://localhost:3000/`
+- QR Code Event: `http://localhost:3000/qr`
+- Login Petugas: `http://localhost:3000/login`
+- Stasiun Panitia: `http://localhost:3000/panitia`
+- Dashboard Admin: `http://localhost:3000/admin`
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### 5. Build Produksi
+```bash
+npm run build
+npm run start
+```

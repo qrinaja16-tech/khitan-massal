@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  PANITIA
+  ADMIN
+}
+
+enum PanitiaJob {
+  CAPTURE
+  PICKUP
+  ALL
+  NONE
+}
+
+enum PhotoStatus {
+  MENUNGGU_TWIBBON
+  SIAP_CETAK
+  SELESAI_CETAK
+}
+
+model User {
+  id           String     @id @default(cuid())
+  username     String     @unique
+  phone        String?    @unique
+  name         String
+  passwordHash String
+  role         Role       @default(PANITIA)
+  panitiaJob   PanitiaJob @default(ALL)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+}
+
+model TwibbonSession {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  shortLabel  String
+  timeRange   String
+  framePreset String   @default("gala-navy")
+  frameUrl    String?  @db.Text
+  isActive    Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  photos      Photo[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+model Photo {
+  id               String         @id @default(cuid())
+  queueCode        String         @unique
+  queueNumber      Int
+  rawUrl           String         @db.Text
+  rawPublicId      String
+  twibbonUrl       String?        @db.Text
+  twibbonPublicId  String?
+  status           PhotoStatus    @default(MENUNGGU_TWIBBON)
+  isPublished      Boolean        @default(false)
+  participantName  String?
+  parentWhatsapp   String?
+  capturedBy       String?
+  deviceLabel      String?
+  width            Int            @default(1080)
+  height           Int            @default(1440)
+  fileSizeBytes    Int            @default(0)
+  sessionId        String
+  session          TwibbonSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  capturedAt       DateTime       @default(now())
+  twibbonAppliedAt DateTime?
+  printedAt        DateTime?
+  isPickedUp       Boolean        @default(false)
+  pickedUpAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([status, createdAt])
+  @@index([isPublished, createdAt])
+  @@index([sessionId])
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  action      String
+  category    String   @default("SYSTEM")
+  actor       String
+  role        String   @default("USER")
+  targetCode  String?
+  detail      String   @db.Text
+  ipAddress   String   @default("-")
+  deviceInfo  String   @default("-")
+  createdAt   DateTime @default(now())
+
+  @@index([category, createdAt])
+  @@index([createdAt])
+}

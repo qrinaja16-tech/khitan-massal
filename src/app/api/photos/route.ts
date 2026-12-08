@@ -1,0 +1,115 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { ensureBootstrapData, getCurrentSession } from "@/lib/auth";
+import { formatQueueCode } from "@/lib/format";
+
+export async function GET(request: Request) {
+  try {
+    await ensureBootstrapData();
+
+    const { searchParams } = new URL(request.url);
+    const scope = searchParams.get("scope") || "public";
+    const status = searchParams.get("status");
+    const sessionId = searchParams.get("sessionId");
+    const q = (searchParams.get("q") || "").trim();
+
+    if (scope === "all") {
+      const auth = await getCurrentSession();
+      if (!auth || (auth.role !== "ADMIN" && auth.role !== "PANITIA")) {
+        return NextResponse.json(
+          { error: "Autentikasi panitia atau admin diperlukan." },
+          { status: 401 }
+        );
+      }
+    }
+
+    const sessions = await prisma.twibbonSession.findMany({
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    });
+    const activeSession =
+      sessions.find((s) => s.isActive) ?? sessions[0] ?? null;
+
+    const where: Record<string, unknown> = {};
+
+    if (scope !== "all") {
+      where.isPublished = true;
+    }
+
+    if (
+      status &&
+      (status === "MENUNGGU_TWIBBON" ||
+        status === "SIAP_CETAK" ||
+        status === "SELESAI_CETAK")
+    ) {
+      where.status = status;
+    }
+
+    if (sessionId && sessionId !== "all") {
+      where.sessionId = sessionId;
+    }
+
+    if (q) {
+      where.OR = [
+        { queueCode: { contains: q } },
+        { participantName: { contains: q } },
+        { capturedBy: { contains: q } },
+      ];
+    }
+
+    const [photos, countsRaw, maxQueue] = await Promise.all([
+      prisma.photo.findMany({
+        where,
+        include: {
+          session: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              shortLabel: true,
+              timeRange: true,
+              framePreset: true,
+              frameUrl: true,
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+      prisma.photo.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      prisma.photo.aggregate({
+        _max: { queueNumber: true },
+      }),
+    ]);
+
+    const counts = {
+      MENUNGGU_TWIBBON: 0,
+      SIAP_CETAK: 0,
+      SELESAI_CETAK: 0,
+      TOTAL: 0,
+    };
+
+    for (const row of countsRaw) {
+      counts[row.status] = row._count._all;
+      counts.TOTAL += row._count._all;
+    }
+
+    const nextQueueNumber = (maxQueue._max.queueNumber ?? 0) + 1;
+
+    return NextResponse.json({
+      photos,
+      sessions,
+      activeSession,
+      counts,
+      nextQueueCode: formatQueueCode(nextQueueNumber),
+    });
+  } catch (error) {
+    console.error("GET /api/photos error:", error);
+    return NextResponse.json(
+      { error: "Gagal memuat data foto." },
+      { status: 500 }
+    );
+  }
+}
