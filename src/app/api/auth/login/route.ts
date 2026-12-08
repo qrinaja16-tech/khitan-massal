@@ -107,9 +107,21 @@ export async function POST(request: Request) {
     return response;
   } catch (error) {
     console.error("Login error:", error);
-    return NextResponse.json(
-      { error: "Terjadi kesalahan pada server saat login." },
-      { status: 500 }
-    );
+    const errObj = error as { code?: string; name?: string; message?: string };
+    const code =
+      typeof errObj?.code === "string"
+        ? errObj.code
+        : typeof errObj?.name === "string"
+          ? errObj.name
+          : "UNKNOWN";
+    const missingDb = !process.env.DATABASE_URL?.trim();
+    const detail = missingDb
+      ? "DATABASE_URL belum terbaca di server (pastikan sudah disimpan & redeploy)."
+      : code === "P1001"
+        ? "Server tidak dapat menjangkau database TiDB (P1001)."
+        : code === "P1000"
+          ? "Autentikasi database gagal — periksa DATABASE_URL (P1000)."
+          : `Terjadi kesalahan pada server saat login (${code}).`;
+    return NextResponse.json({ error: detail }, { status: 500 });
   }
 }
