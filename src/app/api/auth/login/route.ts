@@ -12,7 +12,7 @@ import {
 import { recordActivity } from "@/lib/activity";
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, "No. Telepon atau Username wajib diisi."),
+  username: z.string().trim().min(1, "Email, No. Telepon, atau Username wajib diisi."),
   password: z.string().min(1, "Password wajib diisi."),
 });
 
@@ -37,12 +37,14 @@ export async function POST(request: Request) {
 
     const { username, password } = parsed.data;
     const trimmedInput = username.trim();
+    const loweredInput = trimmedInput.toLowerCase();
     const phoneCandidate = normalizePhoneLookup(trimmedInput);
 
     const candidates = await prisma.user.findMany({
       where: {
         OR: [
           { username: trimmedInput },
+          ...(loweredInput !== trimmedInput ? [{ username: loweredInput }] : []),
           ...(phoneCandidate.length >= 6 ? [{ phone: phoneCandidate }] : []),
           { name: trimmedInput },
         ],
