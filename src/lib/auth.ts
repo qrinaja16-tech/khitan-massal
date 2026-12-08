@@ -107,16 +107,7 @@ export async function ensureBootstrapData(): Promise<void> {
           const adminPass = process.env.SEED_ADMIN_PASSWORD || "AdminEvent26!";
           const adminName = process.env.SEED_ADMIN_NAME || "Operator Indoor";
 
-          const panitiaUser = process.env.SEED_PANITIA_USERNAME || "panitia";
-          const panitiaPass =
-            process.env.SEED_PANITIA_PASSWORD || "PanitiaOutdoor26!";
-          const panitiaName =
-            process.env.SEED_PANITIA_NAME || "Petugas Outdoor";
-
-          const [adminHash, panitiaHash] = await Promise.all([
-            hashPassword(adminPass),
-            hashPassword(panitiaPass),
-          ]);
+          const adminHash = await hashPassword(adminPass);
 
           await prisma.user.createMany({
             data: [
@@ -125,12 +116,6 @@ export async function ensureBootstrapData(): Promise<void> {
                 name: adminName,
                 passwordHash: adminHash,
                 role: "ADMIN",
-              },
-              {
-                username: panitiaUser,
-                name: panitiaName,
-                passwordHash: panitiaHash,
-                role: "PANITIA",
               },
             ],
             skipDuplicates: true,
