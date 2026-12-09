@@ -31,7 +31,7 @@ export async function GET(
 
     if (!isStaff) {
       const settings = await getAppSettings();
-      if (settings.photoPrice > 0) {
+      if (settings.effectivePhotoPrice > 0) {
         // Pengunjung publik WAJIB melampirkan token pembayaran QRIS yang berstatus PAID
         if (
           !downloadToken ||

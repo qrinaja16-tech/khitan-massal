@@ -7,6 +7,7 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
+  Clock,
   Download,
   Images,
   LayoutDashboard,
@@ -31,6 +32,12 @@ import {
   formatWibTime,
   toCloudinaryProtectedPreviewUrl,
 } from "@/lib/format";
+import {
+  formatRemainingFreeWindow,
+  formatWibDateTime,
+  getEffectivePhotoPrice,
+  isFreeWindowActive,
+} from "@/lib/pricing";
 import { QrCodeCard } from "@/components/QrCodeCard";
 import {
   ProtectedImageBox,
@@ -49,6 +56,8 @@ interface PublicGalleryClientProps {
   initialActiveSession: TwibbonSessionDto | null;
   currentUser: SessionPayload | null;
   initialPhotoPrice: number;
+  initialFreeUntilEnabled: boolean;
+  initialFreeUntilAt: string | null;
 }
 
 type GalleryFilter = "ALL" | "PRINTED" | "PENDING";
@@ -58,11 +67,21 @@ export function PublicGalleryClient({
   initialActiveSession,
   currentUser,
   initialPhotoPrice,
+  initialFreeUntilEnabled,
+  initialFreeUntilAt,
 }: PublicGalleryClientProps) {
   const [photos, setPhotos] = useState<PhotoDto[]>(initialPhotos);
   const [activeSession, setActiveSession] =
     useState<TwibbonSessionDto | null>(initialActiveSession);
-  const [photoPrice, setPhotoPrice] = useState<number>(initialPhotoPrice);
+  const [basePhotoPrice, setBasePhotoPrice] =
+    useState<number>(initialPhotoPrice);
+  const [freeUntilEnabled, setFreeUntilEnabled] = useState<boolean>(
+    initialFreeUntilEnabled
+  );
+  const [freeUntilAt, setFreeUntilAt] = useState<string | null>(
+    initialFreeUntilAt
+  );
+  const [nowMs, setNowMs] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [galleryFilter, setGalleryFilter] = useState<GalleryFilter>("ALL");
   const [showQrModal, setShowQrModal] = useState(false);
@@ -73,6 +92,36 @@ export function PublicGalleryClient({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const didRecordVisitRef = useRef(false);
   const { privacyBlur, shieldNotice } = useAntiCaptureShield();
+
+  const referenceNow = nowMs ?? 0;
+  const freeWindowActive =
+    nowMs !== null
+      ? isFreeWindowActive({ freeUntilEnabled, freeUntilAt }, nowMs)
+      : isFreeWindowActive({ freeUntilEnabled, freeUntilAt });
+  const photoPrice =
+    nowMs !== null
+      ? getEffectivePhotoPrice(
+          { photoPrice: basePhotoPrice, freeUntilEnabled, freeUntilAt },
+          nowMs
+        )
+      : getEffectivePhotoPrice({
+          photoPrice: basePhotoPrice,
+          freeUntilEnabled,
+          freeUntilAt,
+        });
+  const remainingFreeLabel =
+    nowMs !== null && freeWindowActive
+      ? formatRemainingFreeWindow(freeUntilAt, referenceNow)
+      : null;
+
+  useEffect(() => {
+    const startTimer = setTimeout(() => setNowMs(Date.now()), 0);
+    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      clearTimeout(startTimer);
+      clearInterval(tick);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -135,7 +184,13 @@ export function PublicGalleryClient({
         if (data.activeSession !== undefined)
           setActiveSession(data.activeSession);
         if (typeof data.photoPrice === "number") {
-          setPhotoPrice(data.photoPrice);
+          setBasePhotoPrice(data.photoPrice);
+        }
+        if (typeof data.freeUntilEnabled === "boolean") {
+          setFreeUntilEnabled(data.freeUntilEnabled);
+        }
+        if (data.freeUntilAt !== undefined) {
+          setFreeUntilAt(data.freeUntilAt);
         }
       }
     } catch {
@@ -410,8 +465,17 @@ export function PublicGalleryClient({
                     Unduh HD
                   </p>
                   <p className="text-lg md:text-xl font-extrabold text-slate-950 tabular-nums mt-0.5 truncate">
-                    {photoPrice <= 0 ? "Gratis" : formatRupiah(photoPrice)}
+                    {photoPrice <= 0 ? (
+                      <span className="text-emerald-700">Gratis</span>
+                    ) : (
+                      formatRupiah(photoPrice)
+                    )}
                   </p>
+                  {freeWindowActive && basePhotoPrice > 0 && (
+                    <p className="text-[10px] font-semibold text-emerald-700 truncate mt-0.5">
+                      s.d. {formatWibDateTime(freeUntilAt)}
+                    </p>
+                  )}
                 </div>
 
                 <div className="rounded-2xl bg-white/90 backdrop-blur-xs border border-slate-200/80 px-4 py-3 shadow-2xs">
@@ -579,6 +643,37 @@ export function PublicGalleryClient({
           className="max-w-7xl mx-auto px-4 md:px-8 pt-10 pb-12 scroll-mt-20"
         >
           <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-5 md:p-7 flex flex-col gap-6">
+            {freeWindowActive && basePhotoPrice > 0 && (
+              <div className="rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50/70 to-emerald-50 border border-emerald-200/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start sm:items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                  <div className="text-xs">
+                    <p className="font-extrabold text-emerald-950">
+                      Masa Unduh Foto HD Gratis Aktif hingga{" "}
+                      <span className="underline decoration-emerald-400 underline-offset-2">
+                        {formatWibDateTime(freeUntilAt)}
+                      </span>
+                    </p>
+                    <p className="text-emerald-800/90 mt-0.5">
+                      Segera simpan foto buah hati Anda gratis! Setelah batas
+                      waktu tersebut, unduh foto HD berlaku tarif{" "}
+                      <span className="font-bold">
+                        {formatRupiah(basePhotoPrice)}
+                      </span>{" "}
+                      via QRIS.
+                    </p>
+                  </div>
+                </div>
+                {remainingFreeLabel && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-emerald-200 text-emerald-900 font-mono text-xs font-extrabold tabular-nums shrink-0 self-start sm:self-center shadow-2xs">
+                    <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{remainingFreeLabel}</span>
+                  </span>
+                )}
+              </div>
+            )}
             {/* Header + Search + Filter Chips */}
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-100">
               <div className="flex flex-col gap-1.5">

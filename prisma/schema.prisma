@@ -135,8 +135,10 @@ model PaymentOrder {
 }
 
 model AppSetting {
-  id              String   @id @default("default")
-  photoPrice      Int      @default(10000)
-  medicalWhatsapp String   @default("6281234567890")
-  updatedAt       DateTime @updatedAt
+  id               String    @id @default("default")
+  photoPrice       Int       @default(10000)
+  medicalWhatsapp  String    @default("6281234567890")
+  freeUntilEnabled Boolean   @default(true)
+  freeUntilAt      DateTime?
+  updatedAt        DateTime  @updatedAt
 }

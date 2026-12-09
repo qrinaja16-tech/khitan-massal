@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, QrCode, ShieldAlert } from "lucide-react";
+import { Clock, Download, QrCode, ShieldAlert } from "lucide-react";
 import {
   ProtectedImageBox,
   useAntiCaptureShield,
@@ -11,6 +11,12 @@ import {
   QrisPaymentModal,
 } from "@/components/QrisPaymentModal";
 import { formatRupiah } from "@/lib/format";
+import {
+  formatRemainingFreeWindow,
+  formatWibDateTime,
+  getEffectivePhotoPrice,
+  isFreeWindowActive,
+} from "@/lib/pricing";
 
 interface PersonalPhotoClientProps {
   photoId: string;
@@ -21,6 +27,8 @@ interface PersonalPhotoClientProps {
   sessionTimeRange: string;
   previewUrl: string;
   photoPrice: number;
+  freeUntilEnabled: boolean;
+  freeUntilAt: string | null;
 }
 
 export function PersonalPhotoClient({
@@ -32,11 +40,38 @@ export function PersonalPhotoClient({
   sessionTimeRange,
   previewUrl,
   photoPrice,
+  freeUntilEnabled,
+  freeUntilAt,
 }: PersonalPhotoClientProps) {
   const { privacyBlur, shieldNotice } = useAntiCaptureShield();
   const [paidToken, setPaidToken] = useState<string | null>(null);
   const [showQris, setShowQris] = useState(false);
-  const price = photoPrice;
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  const freeActive =
+    nowMs !== null
+      ? isFreeWindowActive({ freeUntilEnabled, freeUntilAt }, nowMs)
+      : isFreeWindowActive({ freeUntilEnabled, freeUntilAt });
+  const price =
+    nowMs !== null
+      ? getEffectivePhotoPrice(
+          { photoPrice, freeUntilEnabled, freeUntilAt },
+          nowMs
+        )
+      : getEffectivePhotoPrice({ photoPrice, freeUntilEnabled, freeUntilAt });
+  const remainingFree =
+    nowMs !== null && freeActive
+      ? formatRemainingFreeWindow(freeUntilAt, nowMs)
+      : null;
+
+  useEffect(() => {
+    const startTimer = setTimeout(() => setNowMs(Date.now()), 0);
+    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      clearTimeout(startTimer);
+      clearInterval(tick);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -85,6 +120,21 @@ export function PersonalPhotoClient({
         </div>
 
         <div className="px-5 pb-5 space-y-2.5">
+          {freeActive && photoPrice > 0 && (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-center space-y-0.5">
+              <p className="text-xs font-extrabold text-emerald-900 flex items-center justify-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                <span>
+                  Gratis Unduh HD Hari-H s.d. {formatWibDateTime(freeUntilAt)}
+                </span>
+              </p>
+              <p className="text-[11px] text-emerald-700">
+                {remainingFree ? `Sisa waktu gratis: ${remainingFree} • ` : ""}
+                Setelah batas waktu tarif {formatRupiah(photoPrice)} via QRIS.
+              </p>
+            </div>
+          )}
+
           {price <= 0 ? (
             <a
               href={`/api/photos/${photoId}/download`}
@@ -113,8 +163,9 @@ export function PersonalPhotoClient({
           )}
 
           <p className="text-center text-[11px] text-slate-400">
-            Foto pratinjau dilindungi watermark. Selesaikan pembayaran QRIS
-            untuk mendapatkan file HD asli tanpa watermark.
+            {price <= 0
+              ? "Klik tombol di atas untuk langsung menyimpan file HD asli tanpa watermark ke HP Anda."
+              : "Foto pratinjau dilindungi watermark. Selesaikan pembayaran QRIS untuk mendapatkan file HD asli tanpa watermark."}
           </p>
         </div>
       </section>
@@ -122,16 +173,14 @@ export function PersonalPhotoClient({
       <QrisPaymentModal
         photo={
           showQris
-            ? {
-                id: photoId,
-                queueCode,
-                participantName,
-              }
+            ? { id: photoId, queueCode, participantName }
             : null
         }
         initialPrice={price}
         onClose={() => setShowQris(false)}
-        onPaidSuccess={(_id, token) => setPaidToken(token)}
+        onPaidSuccess={(_id, token) => {
+          setPaidToken(token);
+        }}
       />
     </>
   );

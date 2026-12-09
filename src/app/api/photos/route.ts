@@ -130,6 +130,9 @@ export async function GET(request: Request) {
       activeSession,
       counts,
       photoPrice: appSettings.photoPrice,
+      effectivePhotoPrice: appSettings.effectivePhotoPrice,
+      freeUntilEnabled: appSettings.freeUntilEnabled,
+      freeUntilAt: appSettings.freeUntilAt,
       nextQueueCode: formatQueueCode(nextQueueNumber),
     });
   } catch (error) {

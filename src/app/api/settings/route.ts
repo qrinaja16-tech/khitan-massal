@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { getAppSettings, updateAppSettings } from "@/lib/settings";
+import { formatWibDateTime } from "@/lib/pricing";
 import { recordActivity } from "@/lib/activity";
 
 const patchSettingsSchema = z.object({
@@ -10,6 +11,17 @@ const patchSettingsSchema = z.object({
     .int("Harga harus berupa bilangan bulat.")
     .min(0, "Harga tidak boleh negatif.")
     .max(100_000_000, "Nominal harga terlalu besar.")
+    .optional(),
+  freeUntilEnabled: z.boolean().optional(),
+  freeUntilAt: z
+    .string()
+    .trim()
+    .nullable()
+    .refine(
+      (val) =>
+        val === null || val === "" || !Number.isNaN(new Date(val).getTime()),
+      "Format tanggal & jam batas gratis tidak valid."
+    )
     .optional(),
   medicalWhatsapp: z
     .string()
@@ -61,6 +73,8 @@ export async function PATCH(request: NextRequest) {
 
     const updated = await updateAppSettings({
       photoPrice: parsed.data.photoPrice,
+      freeUntilEnabled: parsed.data.freeUntilEnabled,
+      freeUntilAt: parsed.data.freeUntilAt,
       medicalWhatsapp:
         parsed.data.medicalWhatsapp && parsed.data.medicalWhatsapp.length >= 8
           ? parsed.data.medicalWhatsapp
@@ -68,14 +82,18 @@ export async function PATCH(request: NextRequest) {
     });
 
     void recordActivity({
-      action: "Update Harga Foto",
+      action: "Update Harga & Jadwal Gratis",
       category: "SESSION",
       actor: admin.name,
       role: admin.role,
-      detail: `Harga unduh foto HD diatur ke ${
+      detail: `Tarif foto: ${
         updated.photoPrice === 0
           ? "Gratis (Rp 0)"
           : `Rp ${updated.photoPrice.toLocaleString("id-ID")}`
+      } • Jadwal gratis: ${
+        updated.freeUntilEnabled && updated.freeUntilAt
+          ? `Aktif s.d. ${formatWibDateTime(updated.freeUntilAt)}`
+          : "Nonaktif"
       }`,
       request,
     });

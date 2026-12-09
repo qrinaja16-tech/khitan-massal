@@ -16,6 +16,8 @@ export default async function HomePage() {
   let sessions: TwibbonSessionDto[] = [];
   let activeSession: TwibbonSessionDto | null = null;
   let photoPrice = 10000;
+  let freeUntilEnabled = true;
+  let freeUntilAt: string | null = "2026-12-26T17:00:00+07:00";
 
   try {
     await ensureBootstrapData();
@@ -45,6 +47,8 @@ export default async function HomePage() {
     ]);
 
     photoPrice = appSettings.photoPrice;
+    freeUntilEnabled = appSettings.freeUntilEnabled;
+    freeUntilAt = appSettings.freeUntilAt;
     sessions = rawSessions;
     activeSession = rawSessions.find((s) => s.isActive) ?? rawSessions[0] ?? null;
     photos = rawPhotos.map((p) => {
@@ -74,6 +78,8 @@ export default async function HomePage() {
       initialActiveSession={activeSession}
       currentUser={currentUser}
       initialPhotoPrice={photoPrice}
+      initialFreeUntilEnabled={freeUntilEnabled}
+      initialFreeUntilAt={freeUntilAt}
     />
   );
 }

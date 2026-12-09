@@ -80,6 +80,8 @@ export default async function AdminPage() {
       initialCounts={counts}
       initialPhotoPrice={appSettings.photoPrice}
       initialMedicalWhatsapp={appSettings.medicalWhatsapp}
+      initialFreeUntilEnabled={appSettings.freeUntilEnabled}
+      initialFreeUntilAt={appSettings.freeUntilAt}
     />
   );
 }

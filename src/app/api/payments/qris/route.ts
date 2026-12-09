@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const amount = settings.photoPrice;
+    const amount = settings.effectivePhotoPrice;
     if (amount <= 0) {
       return NextResponse.json(
         {

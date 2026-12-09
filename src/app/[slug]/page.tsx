@@ -145,6 +145,8 @@ export default async function PersonalParticipantPage({ params }: PageProps) {
           sessionTimeRange={photo.session.timeRange}
           previewUrl={previewUrl}
           photoPrice={appSettings.photoPrice}
+          freeUntilEnabled={appSettings.freeUntilEnabled}
+          freeUntilAt={appSettings.freeUntilAt}
         />
 
         {/* Panduan Perawatan Pasca-Khitan */}

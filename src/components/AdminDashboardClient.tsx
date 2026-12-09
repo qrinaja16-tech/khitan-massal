@@ -8,6 +8,7 @@ import {
   Banknote,
   Camera,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   EyeOff,
@@ -41,6 +42,14 @@ import type {
   TwibbonSessionDto,
 } from "@/types/photobooth";
 import { formatBytes, formatRupiah, formatWibTime } from "@/lib/format";
+import {
+  DEFAULT_FREE_UNTIL_ISO,
+  formatWibDateTime,
+  getEffectivePhotoPrice,
+  isFreeWindowActive,
+  isoToWibDatetimeLocal,
+  wibDatetimeLocalToIso,
+} from "@/lib/pricing";
 import {
   canvasToJpgBlob,
   createQrCanvas,
@@ -100,6 +109,8 @@ interface AdminDashboardClientProps {
   initialCounts: PhotoCounts;
   initialPhotoPrice: number;
   initialMedicalWhatsapp: string;
+  initialFreeUntilEnabled: boolean;
+  initialFreeUntilAt: string | null;
 }
 
 const STATUS_META: Record<
@@ -128,6 +139,8 @@ export function AdminDashboardClient({
   initialCounts,
   initialPhotoPrice,
   initialMedicalWhatsapp,
+  initialFreeUntilEnabled,
+  initialFreeUntilAt,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -140,6 +153,18 @@ export function AdminDashboardClient({
   );
   const [savedPhotoPrice, setSavedPhotoPrice] =
     useState<number>(initialPhotoPrice);
+  const [freeUntilEnabledInput, setFreeUntilEnabledInput] = useState<boolean>(
+    initialFreeUntilEnabled
+  );
+  const [freeUntilLocalInput, setFreeUntilLocalInput] = useState<string>(
+    isoToWibDatetimeLocal(initialFreeUntilAt)
+  );
+  const [savedFreeUntilEnabled, setSavedFreeUntilEnabled] = useState<boolean>(
+    initialFreeUntilEnabled
+  );
+  const [savedFreeUntilAt, setSavedFreeUntilAt] = useState<string | null>(
+    initialFreeUntilAt
+  );
   const [medicalWaInput, setMedicalWaInput] = useState<string>(
     initialMedicalWhatsapp
   );
@@ -2855,10 +2880,114 @@ export function AdminDashboardClient({
                     </p>
                   </div>
                   <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold shrink-0">
-                    {savedPhotoPrice === 0
-                      ? "Gratis (Rp 0)"
+                    {getEffectivePhotoPrice({
+                      photoPrice: savedPhotoPrice,
+                      freeUntilEnabled: savedFreeUntilEnabled,
+                      freeUntilAt: savedFreeUntilAt,
+                    }) === 0
+                      ? savedFreeUntilEnabled &&
+                        savedPhotoPrice > 0 &&
+                        isFreeWindowActive({
+                          freeUntilEnabled: savedFreeUntilEnabled,
+                          freeUntilAt: savedFreeUntilAt,
+                        })
+                        ? `Gratis s.d. ${formatWibDateTime(savedFreeUntilAt)}`
+                        : "Gratis (Rp 0)"
                       : formatRupiah(savedPhotoPrice)}
                   </span>
+                </div>
+
+                {/* Kotak Status Masa Gratis Hari-H */}
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+                        <Clock className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-900">
+                          Jadwal Masa Unduh Gratis (Hari-H → Berbayar Otomatis)
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Aktifkan agar unduhan foto HD gratis selama acara, lalu
+                          otomatis berubah berbayar QRIS tepat setelah batas jam
+                          yang ditentukan (bisa diubah kapan saja).
+                        </p>
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={freeUntilEnabledInput}
+                        onChange={(e) =>
+                          setFreeUntilEnabledInput(e.target.checked)
+                        }
+                        className="w-4 h-4 rounded accent-emerald-700 cursor-pointer"
+                      />
+                      <span className="text-xs font-bold text-slate-800">
+                        {freeUntilEnabledInput ? "Aktif" : "Nonaktif"}
+                      </span>
+                    </label>
+                  </div>
+
+                  {freeUntilEnabledInput && (
+                    <div className="space-y-2.5 pt-2 border-t border-slate-200/80">
+                      <div>
+                        <label
+                          htmlFor="admin-free-until"
+                          className="block text-[11px] font-bold text-slate-700 mb-1"
+                        >
+                          Batas Akhir Gratis (Waktu WIB — setelah jam ini otomatis berbayar QRIS)
+                        </label>
+                        <input
+                          id="admin-free-until"
+                          type="datetime-local"
+                          value={freeUntilLocalInput}
+                          onChange={(e) =>
+                            setFreeUntilLocalInput(e.target.value)
+                          }
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFreeUntilEnabledInput(true);
+                            setFreeUntilLocalInput(
+                              isoToWibDatetimeLocal(DEFAULT_FREE_UNTIL_ISO)
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-[11px] font-bold text-slate-700 cursor-pointer transition"
+                        >
+                          Hari-H: 26 Des 2026, 17:00 WIB
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const plus2Min = new Date(
+                              Date.now() + 2 * 60 * 1000
+                            ).toISOString();
+                            setFreeUntilEnabledInput(true);
+                            setFreeUntilLocalInput(
+                              isoToWibDatetimeLocal(plus2Min)
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-[11px] font-bold text-slate-700 cursor-pointer transition"
+                        >
+                          Tes: Gratis 2 Menit dari Sekarang
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFreeUntilEnabledInput(false)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-[11px] font-bold text-rose-700 cursor-pointer transition"
+                        >
+                          Matikan Gratis (Berbayar Sekarang)
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Preset Harga Cepat */}
@@ -2910,11 +3039,24 @@ export function AdminDashboardClient({
                     }
                     setSavingSettings(true);
                     try {
+                      const freeUntilIso = freeUntilEnabledInput
+                        ? wibDatetimeLocalToIso(freeUntilLocalInput)
+                        : null;
+                      if (freeUntilEnabledInput && !freeUntilIso) {
+                        showToast(
+                          "error",
+                          "Tanggal & jam batas gratis tidak valid."
+                        );
+                        setSavingSettings(false);
+                        return;
+                      }
                       const res = await fetch("/api/settings", {
                         method: "PATCH",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
                           photoPrice: parsedPrice,
+                          freeUntilEnabled: freeUntilEnabledInput,
+                          freeUntilAt: freeUntilIso,
                           medicalWhatsapp: medicalWaInput,
                         }),
                       });
@@ -2928,14 +3070,29 @@ export function AdminDashboardClient({
                       }
                       setSavedPhotoPrice(data.settings.photoPrice);
                       setPhotoPriceInput(String(data.settings.photoPrice));
+                      setSavedFreeUntilEnabled(data.settings.freeUntilEnabled);
+                      setFreeUntilEnabledInput(data.settings.freeUntilEnabled);
+                      setSavedFreeUntilAt(data.settings.freeUntilAt);
+                      if (data.settings.freeUntilAt) {
+                        setFreeUntilLocalInput(
+                          isoToWibDatetimeLocal(data.settings.freeUntilAt)
+                        );
+                      }
                       setMedicalWaInput(data.settings.medicalWhatsapp);
                       showToast(
                         "success",
-                        `Harga foto diperbarui menjadi ${
-                          data.settings.photoPrice === 0
-                            ? "Gratis (Rp 0)"
-                            : formatRupiah(data.settings.photoPrice)
-                        }!`
+                        data.settings.isFreeWindowActive &&
+                          data.settings.photoPrice > 0
+                          ? `Tersimpan! Gratis s.d. ${formatWibDateTime(
+                              data.settings.freeUntilAt
+                            )}, setelahnya ${formatRupiah(
+                              data.settings.photoPrice
+                            )}.`
+                          : `Tarif foto diperbarui menjadi ${
+                              data.settings.photoPrice === 0
+                                ? "Gratis (Rp 0)"
+                                : formatRupiah(data.settings.photoPrice)
+                            }!`
                       );
                     } catch {
                       showToast("error", "Koneksi gagal saat menyimpan pengaturan.");
