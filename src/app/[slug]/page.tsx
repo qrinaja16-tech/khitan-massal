@@ -22,7 +22,26 @@ export const dynamic = "force-dynamic";
 // Privasi Anak: blokir indeksasi mesin pencari (Google, Bing, dll.)
 export const metadata: Metadata = {
   title: "Dokumentasi Peserta — Khitan Massal Gratis | Adverta Media",
-  description: "Halaman dokumentasi foto personal peserta Khitan Massal Gratis — Adverta Media.",
+  description:
+    "Halaman dokumentasi foto personal peserta Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih by Adverta Media.",
+  openGraph: {
+    title: "Dokumentasi Peserta — Khitan Massal Gratis | Adverta Media",
+    description:
+      "Lihat & unduh dokumentasi foto resmi Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih.",
+    images: [
+      {
+        url: "/og-preview.jpg",
+        width: 1024,
+        height: 523,
+        type: "image/jpeg",
+        alt: "Khitan Massal Gratis — Adverta Media",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: ["/og-preview.jpg"],
+  },
   robots: {
     index: false,
     follow: false,

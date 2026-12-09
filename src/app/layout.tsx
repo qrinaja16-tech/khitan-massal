@@ -4,6 +4,7 @@ import {
   Red_Hat_Text,
   Spline_Sans_Mono,
 } from "next/font/google";
+import { getPublicAppBaseUrl } from "@/lib/participant-url";
 import "./globals.css";
 
 const redHatText = Red_Hat_Text({
@@ -24,10 +25,41 @@ const splineSansMono = Spline_Sans_Mono({
   weight: ["500"],
 });
 
+const SITE_URL = getPublicAppBaseUrl();
+const OG_IMAGE_URL = `${SITE_URL}/og-preview.jpg`;
+const SITE_TITLE =
+  "Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih | Adverta Media";
+const SITE_DESCRIPTION =
+  "Galeri & Dokumentasi Foto Real-time Khitan Massal Gratis (Sabtu, 26 Desember 2026) — Yayasan Cahaya Teladan Al Fatih, Paiton, Probolinggo. Powered by Adverta Media.";
+
 export const metadata: Metadata = {
-  title: "Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih | Adverta Media",
-  description:
-    "Galeri & Dokumentasi Foto Khitan Massal Gratis (26 Desember 2026) — Yayasan Cahaya Teladan Al Fatih, Paiton, Probolinggo. Powered by Adverta Media.",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    url: SITE_URL,
+    siteName: "Adverta Media × Khitan Massal Al Fatih",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: OG_IMAGE_URL,
+        secureUrl: OG_IMAGE_URL,
+        width: 1024,
+        height: 523,
+        type: "image/jpeg",
+        alt: "Galeri Foto Real-time Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih by Adverta Media",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [OG_IMAGE_URL],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
