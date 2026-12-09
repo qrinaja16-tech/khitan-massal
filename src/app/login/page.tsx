@@ -1,10 +1,35 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Eye, EyeOff, LogIn, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock,
+  Eye,
+  EyeOff,
+  LogIn,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
+import {
+  containsHtmlOrPhpPayload,
+  isPhoneLikeInput,
+} from "@/lib/validations";
+
+const LOCKOUT_STORAGE_KEY = "adverta_login_locked_until_v1";
+
+function formatCountdown(totalSec: number): string {
+  const sec = Math.max(0, totalSec);
+  const hours = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  if (hours > 0) {
+    return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`;
+}
 
 function LoginForm() {
   const router = useRouter();
@@ -17,9 +42,92 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [lockSeconds, setLockSeconds] = useState<number>(0);
+
+  // Pulihkan countdown lockout jika halaman direfresh saat masih terkunci
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        const saved = sessionStorage.getItem(LOCKOUT_STORAGE_KEY);
+        if (!saved) return;
+        const lockedUntil = Number.parseInt(saved, 10);
+        if (Number.isFinite(lockedUntil) && lockedUntil > Date.now()) {
+          setLockSeconds(Math.ceil((lockedUntil - Date.now()) / 1000));
+        } else {
+          sessionStorage.removeItem(LOCKOUT_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore sessionStorage restriction
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const tick = setInterval(() => {
+      setLockSeconds((prev) => {
+        if (prev <= 1) {
+          try {
+            sessionStorage.removeItem(LOCKOUT_STORAGE_KEY);
+          } catch {
+            // Ignore
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [lockSeconds]);
+
+  const handleUsernameChange = (val: string) => {
+    if (containsHtmlOrPhpPayload(val)) {
+      setError("Input ditolak: file atau kode HTML/PHP tidak diizinkan.");
+      return;
+    }
+    // Jika user mengetik nomor telepon (hanya angka/simbol telepon), batasi maks 15 angka
+    if (isPhoneLikeInput(val)) {
+      const digits = val.replace(/\D/g, "");
+      if (digits.length > 15) {
+        setError("Nomor telepon maksimal 15 angka.");
+        return;
+      }
+    }
+    setError(null);
+    setUsername(val.slice(0, 100));
+  };
+
+  const handlePasswordChange = (val: string) => {
+    if (containsHtmlOrPhpPayload(val)) {
+      setError("Password ditolak: file atau kode HTML/PHP tidak diizinkan.");
+      return;
+    }
+    if (val.length > 20) {
+      setError("Password maksimal 20 karakter.");
+      return;
+    }
+    setError(null);
+    setPassword(val);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lockSeconds > 0) return;
+
+    if (containsHtmlOrPhpPayload(username) || containsHtmlOrPhpPayload(password)) {
+      setError("Input ditolak: file atau kode HTML/PHP tidak diizinkan.");
+      return;
+    }
+    if (isPhoneLikeInput(username) && username.replace(/\D/g, "").length > 15) {
+      setError("Nomor telepon maksimal 15 angka.");
+      return;
+    }
+    if (password.length > 20) {
+      setError("Password maksimal 20 karakter.");
+      return;
+    }
+
     setError(null);
     setLoading(true);
 
@@ -32,13 +140,35 @@ function LoginForm() {
 
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 429 && typeof data.retryAfterSec === "number") {
+          const waitSec = Math.max(1, Math.ceil(data.retryAfterSec));
+          setLockSeconds(waitSec);
+          const lockedUntil =
+            typeof data.lockedUntil === "number"
+              ? data.lockedUntil
+              : Date.now() + waitSec * 1000;
+          try {
+            sessionStorage.setItem(LOCKOUT_STORAGE_KEY, String(lockedUntil));
+          } catch {
+            // Ignore
+          }
+        }
         setError(data.error || "Gagal masuk. Periksa username & password.");
         setLoading(false);
         return;
       }
 
+      try {
+        sessionStorage.removeItem(LOCKOUT_STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
+
       const role = data.user?.role;
-      if (nextPath && (nextPath.startsWith("/admin") || nextPath.startsWith("/panitia"))) {
+      if (
+        nextPath &&
+        (nextPath.startsWith("/admin") || nextPath.startsWith("/panitia"))
+      ) {
         if (nextPath.startsWith("/admin") && role !== "ADMIN") {
           setError("Akun ini bukan Admin. Silakan masuk dengan akun Admin.");
           setLoading(false);
@@ -62,6 +192,10 @@ function LoginForm() {
       setLoading(false);
     }
   };
+
+  const phoneDigitsCount = isPhoneLikeInput(username)
+    ? username.replace(/\D/g, "").length
+    : null;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
@@ -102,49 +236,78 @@ function LoginForm() {
             </div>
           )}
 
+          {lockSeconds > 0 && (
+            <div className="mb-4 px-3.5 py-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>Login dikunci sementara karena salah berulang.</span>
+              </div>
+              <span className="font-mono text-sm font-extrabold tabular-nums px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-amber-900 shrink-0">
+                {formatCountdown(lockSeconds)}
+              </span>
+            </div>
+          )}
+
           {error && (
-            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
-              {error}
+            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label
-                htmlFor="username"
-                className="block text-xs font-bold text-slate-700 mb-1.5"
-              >
-                Email / No. Telepon / Username
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="username"
+                  className="block text-xs font-bold text-slate-700"
+                >
+                  Email / No. Telepon / Username
+                </label>
+                {phoneDigitsCount !== null && (
+                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                    {phoneDigitsCount}/15 angka
+                  </span>
+                )}
+              </div>
               <input
                 id="username"
                 type="text"
                 required
+                maxLength={100}
                 autoComplete="username"
+                disabled={lockSeconds > 0}
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => handleUsernameChange(e.target.value)}
                 placeholder="Contoh: email@gmail.com atau 085176871609"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
 
             <div>
-              <label
-                htmlFor="password"
-                className="block text-xs font-bold text-slate-700 mb-1.5"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-bold text-slate-700"
+                >
+                  Password
+                </label>
+                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                  {password.length}/20
+                </span>
+              </div>
               <div className="relative">
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
                   required
+                  maxLength={20}
                   autoComplete="current-password"
+                  disabled={lockSeconds > 0}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => handlePasswordChange(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 disabled:bg-slate-100 disabled:text-slate-400"
                 />
                 <button
                   type="button"
@@ -163,20 +326,32 @@ function LoginForm() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || lockSeconds > 0}
               className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-sm font-bold transition disabled:opacity-60 cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
-              {loading ? "Memverifikasi..." : "Masuk ke Sistem"}
+              {lockSeconds > 0
+                ? `Tunggu ${formatCountdown(lockSeconds)}`
+                : loading
+                  ? "Memverifikasi..."
+                  : "Masuk ke Sistem"}
             </button>
           </form>
 
           <div className="mt-6 pt-4 border-t border-slate-100 text-[11px] text-slate-500 space-y-1">
-            <p className="font-semibold text-slate-600">
-              Akses Peran:
+            <p className="font-semibold text-slate-600">Keamanan &amp; Akses:</p>
+            <p>
+              • <span className="font-semibold">Panitia Outdoor</span>: Capture
+              kamera &amp; upload foto JPG ke antrean.
             </p>
-            <p>• <span className="font-semibold">Panitia Outdoor</span>: Capture kamera & upload foto JPG ke antrean.</p>
-            <p>• <span className="font-semibold">Admin Indoor</span>: Editor twibbon canvas, cetak fisik, & manajemen sesi.</p>
+            <p>
+              • <span className="font-semibold">Admin Indoor</span>: Editor
+              twibbon canvas, cetak fisik, &amp; manajemen sesi.
+            </p>
+            <p className="text-[10px] text-slate-400 pt-1">
+              Dilindungi proteksi anti-HTML/PHP &amp; rate limit bertingkat (1 →
+              5 → 10 → 30 → 60 menit).
+            </p>
           </div>
         </div>
       </div>

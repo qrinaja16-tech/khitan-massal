@@ -2491,13 +2491,19 @@ export function AdminDashboardClient({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      No. Telepon (Dipakai untuk Login)
+                      No. Telepon (Maksimal 15 angka • Dipakai Login)
                     </label>
                     <input
                       type="tel"
+                      inputMode="numeric"
                       required
+                      maxLength={15}
                       value={newMemberPhone}
-                      onChange={(e) => setNewMemberPhone(e.target.value)}
+                      onChange={(e) =>
+                        setNewMemberPhone(
+                          e.target.value.replace(/\D/g, "").slice(0, 15)
+                        )
+                      }
                       placeholder="Contoh: 081234567890"
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                     />
@@ -2505,15 +2511,20 @@ export function AdminDashboardClient({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Password (Minimal 6 karakter)
+                      Password (6–20 karakter, tanpa HTML/PHP)
                     </label>
                     <input
                       type="text"
                       required
                       minLength={6}
+                      maxLength={20}
                       value={newMemberPassword}
-                      onChange={(e) => setNewMemberPassword(e.target.value)}
-                      placeholder="Buat password anggota"
+                      onChange={(e) =>
+                        setNewMemberPassword(
+                          e.target.value.replace(/[<>]/g, "").slice(0, 20)
+                        )
+                      }
+                      placeholder="Buat password anggota (maks 20 karakter)"
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                     />
                   </div>

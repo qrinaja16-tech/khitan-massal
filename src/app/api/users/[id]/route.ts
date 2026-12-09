@@ -3,11 +3,23 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, requireRole } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
+import {
+  containsHtmlOrPhpPayload,
+  staffPasswordSchema,
+} from "@/lib/validations";
 
 const patchUserSchema = z.object({
-  name: z.string().trim().min(2).max(80).optional(),
+  name: z
+    .string()
+    .trim()
+    .min(2)
+    .max(80)
+    .refine((val) => !containsHtmlOrPhpPayload(val), {
+      message: "Nama tidak boleh mengandung kode atau file HTML/PHP.",
+    })
+    .optional(),
   panitiaJob: z.enum(["CAPTURE", "PICKUP", "ALL", "NONE"]).optional(),
-  password: z.string().min(6).max(64).optional(),
+  password: staffPasswordSchema.optional(),
 });
 
 export async function PATCH(

@@ -3,18 +3,23 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, requireRole } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
+import {
+  containsHtmlOrPhpPayload,
+  staffPasswordSchema,
+  staffPhoneSchema,
+} from "@/lib/validations";
 
 const createUserSchema = z.object({
-  name: z.string().trim().min(2, "Nama anggota wajib diisi.").max(80),
-  phone: z
+  name: z
     .string()
     .trim()
-    .min(8, "Nomor telepon minimal 8 digit.")
-    .max(20, "Nomor telepon maksimal 20 karakter."),
-  password: z
-    .string()
-    .min(6, "Password minimal 6 karakter.")
-    .max(64),
+    .min(2, "Nama anggota wajib diisi.")
+    .max(80)
+    .refine((val) => !containsHtmlOrPhpPayload(val), {
+      message: "Nama tidak boleh mengandung kode atau file HTML/PHP.",
+    }),
+  phone: staffPhoneSchema,
+  password: staffPasswordSchema,
   role: z.enum(["PANITIA", "ADMIN"]).default("PANITIA"),
   panitiaJob: z.enum(["CAPTURE", "PICKUP", "ALL", "NONE"]).default("CAPTURE"),
 });
