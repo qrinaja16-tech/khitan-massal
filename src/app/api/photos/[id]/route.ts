@@ -53,7 +53,12 @@ export async function PATCH(
       staff.panitiaJob !== "ALL"
     ) {
       return NextResponse.json(
-        { error: "Akun Anda ditugaskan untuk Foto Outdoor, bukan Pengambilan." },
+        {
+          error:
+            staff.panitiaJob === "NONE"
+              ? "Akun Anda saat ini berstatus Nonaktif (Tanpa Tugas). Hubungi Admin."
+              : "Akun Anda ditugaskan untuk Foto Outdoor, bukan Pengambilan Foto.",
+        },
         { status: 403 }
       );
     }

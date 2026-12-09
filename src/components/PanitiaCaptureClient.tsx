@@ -51,14 +51,16 @@ export function PanitiaCaptureClient({
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [currentJob, setCurrentJob] = useState<PanitiaJobType>(operatorJob);
+
   const canCapture =
     operatorRole === "ADMIN" ||
-    operatorJob === "CAPTURE" ||
-    operatorJob === "ALL";
+    currentJob === "CAPTURE" ||
+    currentJob === "ALL";
   const canPickup =
     operatorRole === "ADMIN" ||
-    operatorJob === "PICKUP" ||
-    operatorJob === "ALL";
+    currentJob === "PICKUP" ||
+    currentJob === "ALL";
 
   const [activeTab, setActiveTab] = useState<"capture" | "pickup">(
     canCapture ? "capture" : "pickup"
@@ -155,14 +157,37 @@ export function PanitiaCaptureClient({
 
   const refreshQueue = useCallback(async () => {
     try {
-      const res = await fetch("/api/photos?scope=all", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.activeSession !== undefined) setActiveSession(data.activeSession);
-      if (Array.isArray(data.photos)) {
-        setRecentPhotos(data.photos.slice(0, 50));
+      const [photosRes, meRes] = await Promise.all([
+        fetch("/api/photos?scope=all", { cache: "no-store" }),
+        fetch("/api/auth/me", { cache: "no-store" }),
+      ]);
+      if (photosRes.ok) {
+        const data = await photosRes.json();
+        if (data.activeSession !== undefined)
+          setActiveSession(data.activeSession);
+        if (Array.isArray(data.photos)) {
+          setRecentPhotos(data.photos.slice(0, 50));
+        }
+        if (data.nextQueueCode) setNextQueueCode(data.nextQueueCode);
       }
-      if (data.nextQueueCode) setNextQueueCode(data.nextQueueCode);
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        const nextJob = meData.user?.panitiaJob as PanitiaJobType | undefined;
+        if (
+          nextJob === "CAPTURE" ||
+          nextJob === "PICKUP" ||
+          nextJob === "ALL" ||
+          nextJob === "NONE"
+        ) {
+          setCurrentJob((prev) => {
+            if (prev !== nextJob) {
+              if (nextJob === "CAPTURE") setActiveTab("capture");
+              else if (nextJob === "PICKUP") setActiveTab("pickup");
+            }
+            return nextJob;
+          });
+        }
+      }
     } catch {
       // Ignore transient network errors
     }
@@ -409,7 +434,7 @@ export function PanitiaCaptureClient({
               Lensa26 Panitia
             </p>
             <p className="text-[11px] text-slate-500">
-              {JOB_LABELS[operatorJob]}
+              {JOB_LABELS[currentJob]}
             </p>
           </div>
         </div>
@@ -449,7 +474,7 @@ export function PanitiaCaptureClient({
             <span>
               {operatorRole === "ADMIN"
                 ? "Akses Penuh (Admin)"
-                : JOB_LABELS[operatorJob]}
+                : JOB_LABELS[currentJob]}
             </span>
           </div>
 

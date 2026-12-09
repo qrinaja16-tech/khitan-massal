@@ -25,7 +25,33 @@ export async function getCurrentSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
-  return verifySessionToken(token);
+  const payload = await verifySessionToken(token);
+  if (!payload) return null;
+
+  // Selalu baca role & panitiaJob terbaru langsung dari database TiDB
+  // agar perubahan tugas oleh Admin langsung berlaku real-time tanpa logout ulang
+  try {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: {
+        id: true,
+        username: true,
+        name: true,
+        role: true,
+        panitiaJob: true,
+      },
+    });
+    if (!dbUser) return null;
+    return {
+      userId: dbUser.id,
+      username: dbUser.username,
+      name: dbUser.name,
+      role: dbUser.role as AuthRole,
+      panitiaJob: (dbUser.panitiaJob || "ALL") as PanitiaJobType,
+    };
+  } catch {
+    return payload;
+  }
 }
 
 export async function requireRole(

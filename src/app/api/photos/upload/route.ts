@@ -88,7 +88,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Akun Anda ditugaskan untuk Pengambilan Foto, bukan Pengambilan Gambar.",
+            staff.panitiaJob === "NONE"
+              ? "Akun Anda saat ini berstatus Nonaktif (Tanpa Tugas). Hubungi Admin."
+              : "Akun Anda ditugaskan untuk Pengambilan Foto, bukan Foto Outdoor.",
         },
         { status: 403 }
       );
