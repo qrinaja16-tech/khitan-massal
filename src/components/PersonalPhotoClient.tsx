@@ -75,7 +75,7 @@ export function PersonalPhotoClient({
           <ProtectedImageBox
             src={previewUrl}
             alt={`Pratinjau ${participantLabel}`}
-            watermarkLabel="ADVERTA MEDIA"
+            watermarkLabel="Adverta Media"
             className="aspect-[3/4] w-full rounded-2xl bg-slate-100 border border-slate-200"
             loading="eager"
             fetchPriority="high"

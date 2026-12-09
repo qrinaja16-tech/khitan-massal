@@ -1,7 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Lock } from "lucide-react";
+
+function buildWatermarkDataUri(label: string): string {
+  const safeLabel = label
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  const item = (x: number, y: number) => `
+    <g transform="translate(${x},${y})">
+      <g transform="translate(0,-11) scale(0.11)" fill="rgba(0,0,0,0.22)">
+        <path d="M70 22V66L50 106H28L70 22Z"/>
+        <rect x="78" y="22" width="22" height="84"/>
+      </g>
+      <text x="15" y="1" font-size="14" font-weight="600" font-style="italic" letter-spacing="0.02em" font-family="Georgia,Times New Roman,serif" fill="rgba(0,0,0,0.22)">${safeLabel}</text>
+      <g transform="translate(0,-11.5) scale(0.11)" fill="rgba(255,255,255,0.36)">
+        <path d="M70 22V66L50 106H28L70 22Z"/>
+        <rect x="78" y="22" width="22" height="84"/>
+      </g>
+      <text x="15" y="0" font-size="14" font-weight="600" font-style="italic" letter-spacing="0.02em" font-family="Georgia,Times New Roman,serif" fill="rgba(255,255,255,0.36)">${safeLabel}</text>
+    </g>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="116" viewBox="0 0 200 116">${item(12, 38)}${item(112, 96)}${item(-88, 96)}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
 
 /**
  * Mengaktifkan perlindungan anti-save / anti-screenshot di sisi klien:
@@ -115,7 +140,7 @@ interface ProtectedImageBoxProps {
 export function ProtectedImageBox({
   src,
   alt,
-  watermarkLabel = "ADVERTA MEDIA",
+  watermarkLabel = "Adverta Media",
   className = "",
   imgClassName = "w-full h-full object-cover",
   loading = "lazy",
@@ -123,6 +148,11 @@ export function ProtectedImageBox({
   obscured = false,
   showLockBadge = true,
 }: ProtectedImageBoxProps) {
+  const watermarkBg = useMemo(
+    () => buildWatermarkDataUri(watermarkLabel),
+    [watermarkLabel]
+  );
+
   return (
     <div
       className={`relative overflow-hidden select-none print:hidden ${className}`}
@@ -149,15 +179,15 @@ export function ProtectedImageBox({
         }`}
       />
 
-      {/* Single Elegant Diagonal Center Watermark */}
+      {/* GPU-cached tiled brick-staggered diagonal watermark (zero filter lag) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none absolute inset-0 flex items-center justify-center overflow-hidden"
-      >
-        <span className="-rotate-45 whitespace-nowrap text-xl sm:text-2xl md:text-3xl font-bold tracking-widest uppercase text-white/25 drop-shadow-lg [text-shadow:0_2px_10px_rgba(0,0,0,0.45)]">
-          {watermarkLabel}
-        </span>
-      </div>
+        className="pointer-events-none select-none absolute -inset-1/2 -rotate-[24deg]"
+        style={{
+          backgroundImage: watermarkBg,
+          backgroundRepeat: "repeat",
+        }}
+      />
 
       {/* Shield transparan anti klik kanan / tekan lama HP */}
       <div

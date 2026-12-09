@@ -10,13 +10,13 @@ import {
   Download,
   ExternalLink,
   Loader2,
-  QrCode,
   RefreshCw,
   ShieldCheck,
   X,
   AlertCircle,
 } from "lucide-react";
 import { formatRupiah } from "@/lib/format";
+import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 declare global {
   interface Window {
@@ -37,6 +37,15 @@ declare global {
 }
 
 const PAID_STORAGE_KEY = "lensa26_paid_photo_tokens_v1";
+const activeOrderCache = new Map<
+  string,
+  { order: QrisOrderState; expiresAtMs: number }
+>();
+
+export function preloadMidtransSnap(): void {
+  if (typeof window === "undefined") return;
+  void loadMidtransSnapScript().catch(() => {});
+}
 
 export function getSavedPaidToken(photoId: string): string | null {
   if (typeof window === "undefined") return null;
@@ -68,24 +77,37 @@ export function getPublicPhotoPrice(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 10000;
 }
 
+let snapScriptPromise: Promise<void> | null = null;
+
 function loadMidtransSnapScript(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (typeof window === "undefined") {
-      reject(new Error("SSR"));
-      return;
-    }
-    if (window.snap) {
-      resolve();
-      return;
-    }
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("SSR"));
+  }
+  if (window.snap) {
+    return Promise.resolve();
+  }
+  if (snapScriptPromise) {
+    return snapScriptPromise;
+  }
+
+  snapScriptPromise = new Promise<void>((resolve, reject) => {
     const existing = document.getElementById(
       "midtrans-snap-script"
     ) as HTMLScriptElement | null;
     if (existing) {
+      if (window.snap) {
+        resolve();
+        return;
+      }
       existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("snap load failed")), {
-        once: true,
-      });
+      existing.addEventListener(
+        "error",
+        () => {
+          snapScriptPromise = null;
+          reject(new Error("snap load failed"));
+        },
+        { once: true }
+      );
       return;
     }
 
@@ -100,9 +122,14 @@ function loadMidtransSnapScript(): Promise<void> {
     }
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error("snap load failed"));
+    script.onerror = () => {
+      snapScriptPromise = null;
+      reject(new Error("snap load failed"));
+    };
     document.head.appendChild(script);
   });
+
+  return snapScriptPromise;
 }
 
 export interface QrisTargetPhoto {
@@ -138,6 +165,8 @@ export function QrisPaymentModal({
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [snapFallback, setSnapFallback] = useState(false);
+  const [snapReady, setSnapReady] = useState(false);
+  const [showFullSnap, setShowFullSnap] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<QrisOrderState | null>(null);
   const [status, setStatus] = useState<
@@ -147,72 +176,110 @@ export function QrisPaymentModal({
   const [copiedLink, setCopiedLink] = useState(false);
   const [remainingSec, setRemainingSec] = useState<number>(900);
   const embeddedTokenRef = useRef<string | null>(null);
+  const onPaidSuccessRef = useRef(onPaidSuccess);
+  useEffect(() => {
+    onPaidSuccessRef.current = onPaidSuccess;
+  }, [onPaidSuccess]);
 
-  const createQris = useCallback(async (target: QrisTargetPhoto) => {
-    setLoading(true);
-    setError(null);
-    setSnapFallback(false);
-    setOrder(null);
-    setDownloadUrl(null);
-    setStatus("IDLE");
-    embeddedTokenRef.current = null;
-
-    try {
-      const res = await fetch("/api/payments/qris", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoId: target.id }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Gagal membuat QRIS Midtrans.");
-        setStatus("FAILED");
-        return;
+  const createQris = useCallback(
+    async (target: QrisTargetPhoto, forceNew = false) => {
+      const cacheKey = `${target.id}:${initialPrice ?? "default"}`;
+      if (!forceNew) {
+        const cached = activeOrderCache.get(cacheKey);
+        if (cached && cached.expiresAtMs - Date.now() > 45_000) {
+          setError(null);
+          setSnapFallback(false);
+          setSnapReady(false);
+          setShowFullSnap(false);
+          setDownloadUrl(null);
+          embeddedTokenRef.current = null;
+          setOrder(cached.order);
+          setStatus("PENDING");
+          setRemainingSec(
+            Math.max(1, Math.floor((cached.expiresAtMs - Date.now()) / 1000))
+          );
+          setLoading(false);
+          return;
+        }
       }
 
-      if (data.free && data.downloadUrl) {
-        setOrder({
-          mode: "core",
-          orderId: "GRATIS",
-          amount: 0,
-          qrString: null,
-          qrUrl: null,
-          snapToken: null,
-          redirectUrl: null,
-          expiresAt: null,
+      setLoading(true);
+      setError(null);
+      setSnapFallback(false);
+      setSnapReady(false);
+      setShowFullSnap(false);
+      setOrder(null);
+      setDownloadUrl(null);
+      setStatus("IDLE");
+      embeddedTokenRef.current = null;
+
+      try {
+        const res = await fetch("/api/payments/qris", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ photoId: target.id }),
         });
-        setDownloadUrl(data.downloadUrl);
-        setStatus("PAID");
-        return;
-      }
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error || "Gagal membuat QRIS Midtrans.");
+          setStatus("FAILED");
+          return;
+        }
 
-      setOrder({
-        mode: data.mode === "core" ? "core" : "snap",
-        orderId: data.orderId,
-        amount: data.amount,
-        qrString: data.qrString || null,
-        qrUrl: data.qrUrl || null,
-        snapToken: data.snapToken || null,
-        redirectUrl: data.redirectUrl || null,
-        expiresAt: data.expiresAt || null,
-      });
-      setStatus("PENDING");
-      if (data.expiresAt) {
+        if (data.free && data.downloadUrl) {
+          setOrder({
+            mode: "core",
+            orderId: "GRATIS",
+            amount: 0,
+            qrString: null,
+            qrUrl: null,
+            snapToken: null,
+            redirectUrl: null,
+            expiresAt: null,
+          });
+          setDownloadUrl(data.downloadUrl);
+          setStatus("PAID");
+          return;
+        }
+
+        const nextOrder: QrisOrderState = {
+          mode: data.mode === "core" ? "core" : "snap",
+          orderId: data.orderId,
+          amount: data.amount,
+          qrString: data.qrString || null,
+          qrUrl: data.qrUrl || null,
+          snapToken: data.snapToken || null,
+          redirectUrl: data.redirectUrl || null,
+          expiresAt: data.expiresAt || null,
+        };
+        const expiresAtMs = data.expiresAt
+          ? new Date(data.expiresAt).getTime()
+          : Date.now() + 900_000;
+        activeOrderCache.set(`${target.id}:${data.amount}`, {
+          order: nextOrder,
+          expiresAtMs,
+        });
+        activeOrderCache.set(cacheKey, {
+          order: nextOrder,
+          expiresAtMs,
+        });
+
+        setOrder(nextOrder);
+        setStatus("PENDING");
         const diff = Math.max(
           0,
-          Math.floor((new Date(data.expiresAt).getTime() - Date.now()) / 1000)
+          Math.floor((expiresAtMs - Date.now()) / 1000)
         );
         setRemainingSec(diff || 900);
-      } else {
-        setRemainingSec(900);
+      } catch {
+        setError("Koneksi gagal saat membuat kode QRIS.");
+        setStatus("FAILED");
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError("Koneksi gagal saat membuat kode QRIS.");
-      setStatus("FAILED");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [initialPrice]
+  );
 
   // Inisialisasi saat modal dibuka
   useEffect(() => {
@@ -266,7 +333,7 @@ export function QrisPaymentModal({
             )}`;
           setStatus("PAID");
           setDownloadUrl(url);
-          onPaidSuccess?.(photoId, data.downloadToken);
+          onPaidSuccessRef.current?.(photoId, data.downloadToken);
 
           const link = document.createElement("a");
           link.href = url;
@@ -286,64 +353,128 @@ export function QrisPaymentModal({
         if (manual) setChecking(false);
       }
     },
-    [onPaidSuccess]
+    []
   );
 
-  // Embed Midtrans Snap QRIS langsung di dalam modal
+  const activePhotoId = photo?.id ?? null;
+  const activeOrderId = order?.orderId ?? null;
+  const activeSnapToken =
+    status === "PENDING" && order?.mode === "snap" ? order.snapToken : null;
+
+  // Embed Midtrans Snap QRIS TEPAT 1 KALI per snapToken (tidak pernah ter-reset saat parent re-render)
   useEffect(() => {
-    if (
-      !photo ||
-      status !== "PENDING" ||
-      !order ||
-      order.mode !== "snap" ||
-      !order.snapToken
-    ) {
+    if (!activePhotoId || !activeOrderId || !activeSnapToken) {
       return;
     }
 
-    if (embeddedTokenRef.current === order.snapToken) return;
+    if (embeddedTokenRef.current === activeSnapToken) return;
     let cancelled = false;
+    let observer: MutationObserver | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
     loadMidtransSnapScript()
       .then(() => {
-        if (cancelled || !window.snap || !order.snapToken) return;
+        if (cancelled || !window.snap) return;
         const container = document.getElementById("midtrans-qris-embed");
         if (!container) return;
-        container.innerHTML = "";
-        embeddedTokenRef.current = order.snapToken;
 
-        window.snap.embed(order.snapToken, {
+        // Tutup sesi Snap sebelumnya bila ada agar embed baru tidak ditolak
+        try {
+          window.snap.hide?.();
+        } catch {
+          // Abaikan bila belum ada sesi Snap aktif
+        }
+
+        container.innerHTML = "";
+        embeddedTokenRef.current = activeSnapToken;
+
+        const attachIframeListener = (iframe: HTMLIFrameElement) => {
+          iframe.addEventListener(
+            "load",
+            () => {
+              if (!cancelled) setSnapReady(true);
+            },
+            { once: true }
+          );
+        };
+
+        observer = new MutationObserver(() => {
+          const iframe = container.querySelector("iframe");
+          if (iframe) {
+            attachIframeListener(iframe);
+            observer?.disconnect();
+          }
+        });
+        observer.observe(container, { childList: true, subtree: true });
+
+        const embedOptions = {
           embedId: "midtrans-qris-embed",
           onSuccess: () => {
-            void checkPaymentStatus(order.orderId, photo.id, true);
+            void checkPaymentStatus(activeOrderId, activePhotoId, true);
           },
           onPending: () => {
-            void checkPaymentStatus(order.orderId, photo.id, false);
+            void checkPaymentStatus(activeOrderId, activePhotoId, false);
           },
           onError: () => {
             if (!cancelled) {
               setSnapFallback(true);
+              setSnapReady(true);
             }
           },
-        });
+        };
+
+        try {
+          window.snap.embed(activeSnapToken, embedOptions);
+        } catch {
+          try {
+            window.snap.hide?.();
+            container.innerHTML = "";
+            window.snap.embed(activeSnapToken, embedOptions);
+          } catch {
+            if (!cancelled) {
+              setSnapFallback(true);
+              setSnapReady(true);
+            }
+          }
+        }
+
+        const existingIframe = container.querySelector("iframe");
+        if (existingIframe) {
+          attachIframeListener(existingIframe);
+        }
+
+        fallbackTimer = setTimeout(() => {
+          if (!cancelled) setSnapReady(true);
+        }, 2500);
       })
       .catch(() => {
-        if (!cancelled) setSnapFallback(true);
+        if (!cancelled) {
+          setSnapFallback(true);
+          setSnapReady(true);
+        }
       });
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      embeddedTokenRef.current = null;
+      try {
+        window.snap?.hide?.();
+      } catch {
+        // Abaikan error saat cleanup Snap
+      }
     };
-  }, [photo, order, status, checkPaymentStatus]);
+  }, [activePhotoId, activeOrderId, activeSnapToken, checkPaymentStatus]);
 
   // Auto-polling status pembayaran tiap 3 detik saat PENDING
   useEffect(() => {
-    if (!photo || !order || status !== "PENDING") return;
+    if (!activePhotoId || !activeOrderId || status !== "PENDING") return;
     const poll = setInterval(() => {
-      void checkPaymentStatus(order.orderId, photo.id, false);
+      void checkPaymentStatus(activeOrderId, activePhotoId, false);
     }, 3000);
     return () => clearInterval(poll);
-  }, [photo, order, status, checkPaymentStatus]);
+  }, [activePhotoId, activeOrderId, status, checkPaymentStatus]);
 
   // Countdown timer sisa waktu QRIS
   useEffect(() => {
@@ -368,24 +499,24 @@ export function QrisPaymentModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-slate-950/75 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[94vh] overflow-y-auto bg-white rounded-3xl border border-slate-200 shadow-2xl"
+        className="w-full max-w-[390px] sm:max-w-[420px] max-h-[95vh] overflow-y-auto bg-white rounded-3xl border border-slate-200 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="sticky top-0 z-10 px-5 py-4 bg-gradient-to-r from-[#047857] to-[#065F46] text-white flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
-              <QrCode className="w-5 h-5" />
+        {/* Header Studio Adverta Media */}
+        <div className="sticky top-0 z-20 px-4 sm:px-5 py-3.5 bg-slate-950 text-white flex items-center justify-between">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-white text-slate-950 p-1.5 flex items-center justify-center shrink-0">
+              <AdvertaLogoMark className="w-full h-full" />
             </div>
-            <div>
-              <h2 className="text-sm font-extrabold leading-tight">
-                Pembayaran QRIS Instan
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold leading-tight truncate">
+                Bayar QRIS • Foto HD
               </h2>
-              <p className="text-[11px] text-emerald-100">
+              <p className="text-[11px] text-slate-300 truncate">
                 #{photo.queueCode}
                 {photo.participantName ? ` • ${photo.participantName}` : ""}
               </p>
@@ -395,30 +526,30 @@ export function QrisPaymentModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup pembayaran QRIS"
-            className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer transition"
+            className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
-          {/* Kotak Total Pembayaran */}
-          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center justify-between">
+        <div className="p-4 sm:p-5 space-y-3.5">
+          {/* Kotak Total Pembayaran + Timer */}
+          <div className="rounded-2xl bg-emerald-50/90 border border-emerald-200/80 px-4 py-2.5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wide">
-                Total Pembayaran
+              <p className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">
+                Total Bayar
               </p>
-              <p className="text-2xl font-extrabold text-emerald-950 tabular-nums">
+              <p className="text-xl sm:text-2xl font-extrabold text-emerald-950 tabular-nums leading-tight">
                 {formatRupiah(displayAmount)}
               </p>
             </div>
             <div className="text-right">
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-[11px] font-bold text-emerald-800">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Midtrans QRIS
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                QRIS Instan
               </span>
               {status === "PENDING" && (
-                <p className="mt-1 text-[11px] font-mono font-bold text-amber-700 flex items-center justify-end gap-1">
+                <p className="mt-1 text-[11px] font-mono font-bold text-amber-700 flex items-center justify-end gap-1 tabular-nums">
                   <Clock className="w-3 h-3" />
                   {mins}:{secs}
                 </p>
@@ -429,41 +560,75 @@ export function QrisPaymentModal({
           {/* State: Loading */}
           {loading && (
             <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-500">
-              <Loader2 className="w-8 h-8 animate-spin text-[#047857]" />
-              <p className="text-xs font-semibold">
-                Menyiapkan QRIS Midtrans...
-              </p>
+              <Loader2 className="w-8 h-8 animate-spin text-emerald-700" />
+              <p className="text-xs font-semibold">Menyiapkan kode QRIS...</p>
             </div>
           )}
 
-          {/* State: PENDING -> Langsung Tampilkan QRIS di Layar */}
+          {/* State: PENDING -> Fokus Langsung ke Kotak QRIS */}
           {!loading && status === "PENDING" && order && (
-            <div className="space-y-3.5 text-center">
+            <div className="space-y-3 text-center">
               {order.mode === "snap" ? (
-                <div className="space-y-2.5">
+                <div className="space-y-2">
+                  {/* Viewport QRIS responsif mobile & desktop: memotong header/footer Snap */}
                   <div
-                    id="midtrans-qris-embed"
-                    className="w-full min-h-[430px] rounded-2xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center"
+                    className={
+                      showFullSnap
+                        ? "relative w-full h-[460px] sm:h-[490px] rounded-2xl overflow-y-auto border border-slate-200 bg-white"
+                        : "relative mx-auto w-[272px] sm:w-[292px] h-[268px] sm:h-[278px] rounded-2xl overflow-hidden border-2 border-slate-200/90 bg-white shadow-xs"
+                    }
                   >
-                    <div className="flex flex-col items-center gap-2 text-slate-400">
-                      <Loader2 className="w-6 h-6 animate-spin text-[#047857]" />
-                      <span className="text-xs font-medium">
-                        Memuat tampilan QRIS...
-                      </span>
-                    </div>
+                    {!snapReady && (
+                      <div className="absolute inset-0 z-10 bg-white flex flex-col items-center justify-center gap-2 text-slate-400">
+                        <Loader2 className="w-6 h-6 animate-spin text-emerald-700" />
+                        <span className="text-xs font-semibold text-slate-500">
+                          Memuat QRIS...
+                        </span>
+                      </div>
+                    )}
+
+                    <div
+                      id="midtrans-qris-embed"
+                      className={
+                        showFullSnap
+                          ? "snap-full w-full h-[490px]"
+                          : "absolute left-1/2 -translate-x-1/2 -top-[196px] sm:-top-[194px] w-[352px] sm:w-[366px] h-[590px]"
+                      }
+                    />
                   </div>
 
-                  {(snapFallback || order.redirectUrl) && order.redirectUrl && (
-                    <a
-                      href={order.redirectUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold text-blue-800 hover:underline"
+                  <p className="text-[11px] text-slate-500 leading-snug px-2">
+                    Scan QRIS dengan{" "}
+                    <span className="font-semibold text-slate-700">
+                      GoPay, DANA, OVO, ShopeePay, atau Mobile Banking
+                    </span>
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setShowFullSnap((v) => !v)}
+                      className="font-semibold text-slate-500 hover:text-slate-900 underline underline-offset-2 cursor-pointer"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      QRIS tidak tampil? Buka langsung di halaman Midtrans
-                    </a>
-                  )}
+                      {showFullSnap
+                        ? "Fokus kotak QRIS saja"
+                        : "QR terpotong? Lihat penuh"}
+                    </button>
+                    {(snapFallback || order.redirectUrl) && order.redirectUrl && (
+                      <>
+                        <span className="text-slate-300">•</span>
+                        <a
+                          href={order.redirectUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Buka halaman Midtrans</span>
+                        </a>
+                      </>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="inline-flex flex-col items-center bg-slate-50 border border-slate-200 rounded-2xl p-4">
@@ -492,13 +657,9 @@ export function QrisPaymentModal({
                 </div>
               )}
 
-              <p className="text-[10px] font-mono text-slate-500">
-                Order: {order.orderId}
-              </p>
-
               <div className="flex items-center justify-center gap-2 text-xs font-semibold text-amber-700">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Menunggu konfirmasi pembayaran otomatis...
+                <span>Menunggu pembayaran otomatis...</span>
               </div>
 
               <button
@@ -507,7 +668,7 @@ export function QrisPaymentModal({
                 onClick={() =>
                   void checkPaymentStatus(order.orderId, photo.id, true)
                 }
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${checking ? "animate-spin" : ""}`}
@@ -591,7 +752,7 @@ export function QrisPaymentModal({
               </p>
               <button
                 type="button"
-                onClick={() => void createQris(photo)}
+                onClick={() => void createQris(photo, true)}
                 className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold transition cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />

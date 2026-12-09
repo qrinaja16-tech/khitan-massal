@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureBootstrapData, getCurrentSession } from "@/lib/auth";
+import { getAppSettings } from "@/lib/settings";
 import {
   formatQueueCode,
   toCloudinaryProtectedPreviewUrl,
@@ -26,15 +27,10 @@ export async function GET(request: Request) {
       }
     }
 
-    const sessions = await prisma.twibbonSession.findMany({
-      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-    });
-    const activeSession =
-      sessions.find((s) => s.isActive) ?? sessions[0] ?? null;
-
+    const isAllScope = scope === "all";
     const where: Record<string, unknown> = {};
 
-    if (scope !== "all") {
+    if (!isAllScope) {
       where.isPublished = true;
     }
 
@@ -59,39 +55,51 @@ export async function GET(request: Request) {
       ];
     }
 
-    const [photos, countsRaw, maxQueue] = await Promise.all([
-      prisma.photo.findMany({
-        where,
-        include: {
-          session: {
-            select: {
-              id: true,
-              code: true,
-              name: true,
-              shortLabel: true,
-              timeRange: true,
-              framePreset: true,
-              frameUrl: true,
+    const [sessions, photos, countsRaw, maxQueue, appSettings] =
+      await Promise.all([
+        prisma.twibbonSession.findMany({
+          orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        }),
+        prisma.photo.findMany({
+          where,
+          include: {
+            session: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                shortLabel: true,
+                timeRange: true,
+                framePreset: true,
+                frameUrl: true,
+              },
             },
           },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-      }),
-      prisma.photo.groupBy({
-        by: ["status"],
-        _count: { _all: true },
-      }),
-      prisma.photo.aggregate({
-        _max: { queueNumber: true },
-      }),
-    ]);
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        }),
+        isAllScope
+          ? prisma.photo.groupBy({
+              by: ["status"],
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        isAllScope
+          ? prisma.photo.aggregate({
+              _max: { queueNumber: true },
+            })
+          : Promise.resolve({ _max: { queueNumber: 0 } }),
+        getAppSettings(),
+      ]);
+
+    const activeSession =
+      sessions.find((s) => s.isActive) ?? sessions[0] ?? null;
 
     const counts = {
       MENUNGGU_TWIBBON: 0,
       SIAP_CETAK: 0,
       SELESAI_CETAK: 0,
-      TOTAL: 0,
+      TOTAL: isAllScope ? 0 : photos.length,
     };
 
     for (const row of countsRaw) {
@@ -102,26 +110,26 @@ export async function GET(request: Request) {
     const nextQueueNumber = (maxQueue._max.queueNumber ?? 0) + 1;
 
     // Untuk akses publik, JANGAN kirim URL HD bersih — hanya kirim preview ber-watermark resolusi rendah
-    const sanitizedPhotos =
-      scope === "all"
-        ? photos
-        : photos.map((p) => {
-            const previewUrl = toCloudinaryProtectedPreviewUrl(
-              p.twibbonUrl || p.rawUrl,
-              480
-            );
-            return {
-              ...p,
-              rawUrl: previewUrl,
-              twibbonUrl: previewUrl,
-            };
-          });
+    const sanitizedPhotos = isAllScope
+      ? photos
+      : photos.map((p) => {
+          const previewUrl = toCloudinaryProtectedPreviewUrl(
+            p.twibbonUrl || p.rawUrl,
+            480
+          );
+          return {
+            ...p,
+            rawUrl: previewUrl,
+            twibbonUrl: previewUrl,
+          };
+        });
 
     return NextResponse.json({
       photos: sanitizedPhotos,
       sessions,
       activeSession,
       counts,
+      photoPrice: appSettings.photoPrice,
       nextQueueCode: formatQueueCode(nextQueueNumber),
     });
   } catch (error) {

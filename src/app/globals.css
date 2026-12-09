@@ -12,7 +12,24 @@
   --font-mono: var(--font-geist-mono);
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
+}
+
+#midtrans-qris-embed iframe {
+  width: 100% !important;
+  height: 590px !important;
+  min-height: 590px !important;
+  border: 0 !important;
+  display: block !important;
+}
+
+#midtrans-qris-embed.snap-full iframe {
+  height: 490px !important;
+  min-height: 490px !important;
 }

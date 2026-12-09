@@ -56,15 +56,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const photo = await prisma.photo.findUnique({
-      where: { id: parsed.data.photoId },
-      select: {
-        id: true,
-        queueCode: true,
-        participantName: true,
-        isPublished: true,
-      },
-    });
+    const [photo, settings] = await Promise.all([
+      prisma.photo.findUnique({
+        where: { id: parsed.data.photoId },
+        select: {
+          id: true,
+          queueCode: true,
+          participantName: true,
+          isPublished: true,
+        },
+      }),
+      getAppSettings(),
+    ]);
 
     if (!photo) {
       return NextResponse.json(
@@ -73,7 +76,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const settings = await getAppSettings();
     const amount = settings.photoPrice;
     if (amount <= 0) {
       return NextResponse.json(
