@@ -61,7 +61,7 @@ export function getServerWifiIps(): string[] {
 
 export async function recordActivity(input: {
   action: string;
-  category: "VISIT" | "PHOTO" | "PRINT" | "AUTH" | "SESSION";
+  category: "VISIT" | "PHOTO" | "PRINT" | "AUTH" | "SESSION" | "PAYMENT";
   actor: string;
   role: string;
   targetCode?: string | null;

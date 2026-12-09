@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { ensureBootstrapData, requireRole } from "@/lib/auth";
+import { getAppSettings } from "@/lib/settings";
 import { AdminDashboardClient } from "@/components/AdminDashboardClient";
 import type {
   PhotoCounts,
@@ -18,7 +19,7 @@ export default async function AdminPage() {
 
   await ensureBootstrapData();
 
-  const [rawSessions, rawPhotos, countsRaw] = await Promise.all([
+  const [rawSessions, rawPhotos, countsRaw, appSettings] = await Promise.all([
     prisma.twibbonSession.findMany({
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     }),
@@ -43,6 +44,7 @@ export default async function AdminPage() {
       by: ["status"],
       _count: { _all: true },
     }),
+    getAppSettings(),
   ]);
 
   const counts: PhotoCounts = {
@@ -76,6 +78,8 @@ export default async function AdminPage() {
       initialSessions={sessions}
       initialActiveSession={activeSession}
       initialCounts={counts}
+      initialPhotoPrice={appSettings.photoPrice}
+      initialMedicalWhatsapp={appSettings.medicalWhatsapp}
     />
   );
 }

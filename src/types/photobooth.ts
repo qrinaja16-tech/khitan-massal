@@ -20,6 +20,7 @@ export interface TwibbonSessionDto {
 
 export interface PhotoDto {
   id: string;
+  slug?: string | null;
   queueCode: string;
   queueNumber: number;
   rawUrl: string;

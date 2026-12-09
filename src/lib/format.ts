@@ -20,6 +20,14 @@ export function formatQueueCode(num: number): string {
   return `A-${String(num).padStart(3, "0")}`;
 }
 
+export function formatRupiah(amount: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
 /**
  * Optimizes Cloudinary image URLs for fast gallery thumbnails while preserving
  * full-resolution original URLs for downloads and printing.
@@ -28,8 +36,26 @@ export function toCloudinaryThumbUrl(url: string, width = 540): string {
   if (!url || !url.includes("res.cloudinary.com") || !url.includes("/upload/")) {
     return url;
   }
-  if (url.includes("/upload/w_")) {
+  if (url.includes("/upload/w_") || url.includes("/upload/c_limit,w_")) {
     return url;
   }
   return url.replace("/upload/", `/upload/w_${width},q_auto:good,f_jpg/`);
+}
+
+/**
+ * Menghasilkan URL pratinjau resolusi rendah dari Cloudinary (tanpa pola teks tebal berulang
+ * yang menutupi wajah) agar URL HD bersih tetap aman di server.
+ */
+export function toCloudinaryProtectedPreviewUrl(
+  url: string,
+  width = 480
+): string {
+  if (!url || !url.includes("res.cloudinary.com") || !url.includes("/upload/")) {
+    return url;
+  }
+  if (url.includes("/upload/c_limit,w_") || url.includes("/upload/w_")) {
+    return url;
+  }
+  const transform = `c_limit,w_${width},q_55,f_jpg`;
+  return url.replace("/upload/", `/upload/${transform}/`);
 }

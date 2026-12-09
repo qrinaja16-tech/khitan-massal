@@ -27,6 +27,13 @@ enum PhotoStatus {
   SELESAI_CETAK
 }
 
+enum PaymentStatus {
+  PENDING
+  PAID
+  EXPIRED
+  FAILED
+}
+
 model User {
   id           String     @id @default(cuid())
   username     String     @unique
@@ -58,6 +65,7 @@ model TwibbonSession {
 
 model Photo {
   id               String         @id @default(cuid())
+  slug             String?        @unique
   queueCode        String         @unique
   queueNumber      Int
   rawUrl           String         @db.Text
@@ -80,9 +88,11 @@ model Photo {
   printedAt        DateTime?
   isPickedUp       Boolean        @default(false)
   pickedUpAt       DateTime?
+  payments         PaymentOrder[]
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
+  @@index([slug])
   @@index([status, createdAt])
   @@index([isPublished, createdAt])
   @@index([sessionId])
@@ -102,4 +112,31 @@ model ActivityLog {
 
   @@index([category, createdAt])
   @@index([createdAt])
+}
+
+model PaymentOrder {
+  id            String        @id @default(cuid())
+  orderId       String        @unique
+  photoId       String
+  photo         Photo         @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  amount        Int
+  status        PaymentStatus @default(PENDING)
+  qrString      String?       @db.Text
+  qrUrl         String?       @db.Text
+  midtransTxId  String?
+  downloadToken String        @unique
+  paidAt        DateTime?
+  expiresAt     DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([photoId, status])
+  @@index([downloadToken])
+}
+
+model AppSetting {
+  id              String   @id @default("default")
+  photoPrice      Int      @default(10000)
+  medicalWhatsapp String   @default("6281234567890")
+  updatedAt       DateTime @updatedAt
 }

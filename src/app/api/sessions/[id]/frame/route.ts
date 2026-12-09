@@ -68,12 +68,7 @@ export async function POST(
   } catch (error) {
     console.error("POST /api/sessions/[id]/frame error:", error);
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Gagal mengunggah frame PNG twibbon.",
-      },
+      { error: "Gagal mengunggah frame PNG twibbon." },
       { status: 500 }
     );
   }

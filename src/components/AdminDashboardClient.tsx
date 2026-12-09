@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Activity,
+  Banknote,
   Camera,
   CheckCircle2,
   Download,
@@ -39,7 +40,7 @@ import type {
   PhotoStatusType,
   TwibbonSessionDto,
 } from "@/types/photobooth";
-import { formatBytes, formatWibTime } from "@/lib/format";
+import { formatBytes, formatRupiah, formatWibTime } from "@/lib/format";
 import {
   canvasToJpgBlob,
   createQrCanvas,
@@ -49,6 +50,7 @@ import {
   type TwibbonPreset,
   type TwibbonTransform,
 } from "@/lib/twibbon";
+import { buildParticipantQrUrl } from "@/lib/participant-url";
 import { QrCodeCard } from "@/components/QrCodeCard";
 import { PrintSheetModal } from "@/components/PrintSheetModal";
 import {
@@ -62,6 +64,7 @@ type AdminTab =
   | "activity"
   | "users"
   | "sessions"
+  | "pricing"
   | "gallery"
   | "qr";
 
@@ -94,6 +97,8 @@ interface AdminDashboardClientProps {
   initialSessions: TwibbonSessionDto[];
   initialActiveSession: TwibbonSessionDto | null;
   initialCounts: PhotoCounts;
+  initialPhotoPrice: number;
+  initialMedicalWhatsapp: string;
 }
 
 const STATUS_META: Record<
@@ -120,12 +125,24 @@ export function AdminDashboardClient({
   initialSessions,
   initialActiveSession,
   initialCounts,
+  initialPhotoPrice,
+  initialMedicalWhatsapp,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<AdminTab>("queue");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [photoPriceInput, setPhotoPriceInput] = useState<string>(
+    String(initialPhotoPrice)
+  );
+  const [savedPhotoPrice, setSavedPhotoPrice] =
+    useState<number>(initialPhotoPrice);
+  const [medicalWaInput, setMedicalWaInput] = useState<string>(
+    initialMedicalWhatsapp
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
 
   const [photos, setPhotos] = useState<PhotoDto[]>(initialPhotos);
   const [sessions, setSessions] = useState<TwibbonSessionDto[]>(initialSessions);
@@ -182,21 +199,24 @@ export function AdminDashboardClient({
   >({});
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("lensa26_finishing_steps");
-      if (saved) {
-        setFinishingByPhotoId(JSON.parse(saved));
-      }
-      const savedTpls = localStorage.getItem("lensa26_templates");
-      if (savedTpls) {
-        const parsed = JSON.parse(savedTpls) as TwibbonPreset[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setTemplates(parsed);
+    const timer = setTimeout(() => {
+      try {
+        const saved = localStorage.getItem("lensa26_finishing_steps");
+        if (saved) {
+          setFinishingByPhotoId(JSON.parse(saved));
         }
+        const savedTpls = localStorage.getItem("lensa26_templates");
+        if (savedTpls) {
+          const parsed = JSON.parse(savedTpls) as TwibbonPreset[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setTemplates(parsed);
+          }
+        }
+      } catch {
+        // Ignore storage errors
       }
-    } catch {
-      // Ignore storage errors
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const persistTemplates = useCallback((next: TwibbonPreset[]) => {
@@ -318,11 +338,14 @@ export function AdminDashboardClient({
   }, []);
 
   useEffect(() => {
-    if (activeTab === "activity") {
-      void fetchActivityLogs();
-    } else if (activeTab === "users") {
-      void fetchStaffMembers();
-    }
+    const timer = setTimeout(() => {
+      if (activeTab === "activity") {
+        void fetchActivityLogs();
+      } else if (activeTab === "users") {
+        void fetchStaffMembers();
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [activeTab, fetchActivityLogs, fetchStaffMembers]);
 
   useEffect(() => {
@@ -337,19 +360,43 @@ export function AdminDashboardClient({
     return () => clearInterval(timer);
   }, [refreshData, activeTab, fetchActivityLogs]);
 
+  const filteredQueue = useMemo(
+    () => photos.filter((p) => p.status === statusFilter),
+    [photos, statusFilter]
+  );
+
+  const selectedPhoto = useMemo(
+    () => photos.find((p) => p.id === selectedPhotoId) ?? filteredQueue[0] ?? null,
+    [photos, selectedPhotoId, filteredQueue]
+  );
+
+  // Generate QR canvas sesuai halaman personal peserta yang dipilih (khitan-massal.vercel.app/{slug})
   useEffect(() => {
     if (typeof window === "undefined") return;
-    createQrCanvas(`${window.location.origin}/`, "#0F172A")
-      .then((c) => setCachedQrCanvas(c))
-      .catch(() => { });
-    createQrCanvas(`${window.location.origin}/`, "#0369A1")
-      .then((c) => setCachedBlueQrCanvas(c))
-      .catch(() => { });
-  }, []);
+    let active = true;
+    const qrTargetUrl = selectedPhoto
+      ? buildParticipantQrUrl(selectedPhoto)
+      : "https://khitan-massal.vercel.app/";
+
+    createQrCanvas(qrTargetUrl, "#0F172A")
+      .then((c) => {
+        if (active) setCachedQrCanvas(c);
+      })
+      .catch(() => {});
+    createQrCanvas(qrTargetUrl, "#0369A1")
+      .then((c) => {
+        if (active) setCachedBlueQrCanvas(c);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [selectedPhoto]);
 
   // Auto-Twibbon & Auto-Publikasi pipeline for incoming MENUNGGU_TWIBBON photos
   useEffect(() => {
-    if (!autoPipeline || !cachedQrCanvas) return;
+    if (!autoPipeline) return;
 
     const pending = photos.filter(
       (p) =>
@@ -380,8 +427,14 @@ export function AdminDashboardClient({
           ) ??
           templates[0] ??
           TWIBBON_PRESETS[0];
-        const useBlueQr =
-          activeTpl.qrColor && activeTpl.qrColor !== "#0F172A";
+        const qrColor =
+          activeTpl.qrColor && activeTpl.qrColor !== "#0F172A"
+            ? "#0369A1"
+            : "#0F172A";
+        const personalQrCanvas = await createQrCanvas(
+          buildParticipantQrUrl(target),
+          qrColor
+        );
 
         const offscreen = document.createElement("canvas");
         renderTwibbonCanvas({
@@ -392,9 +445,7 @@ export function AdminDashboardClient({
           sessionBadgeText: target.session.code.replace("-", " "),
           queueCode: target.queueCode,
           participantName: target.participantName,
-          cachedQrCanvas: useBlueQr
-            ? cachedBlueQrCanvas ?? cachedQrCanvas
-            : cachedQrCanvas,
+          cachedQrCanvas: personalQrCanvas,
           includeQrAndInfo: true,
           transform: { zoom: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 },
         });
@@ -436,43 +487,37 @@ export function AdminDashboardClient({
     return () => {
       cancelled = true;
     };
-  }, [autoPipeline, cachedQrCanvas, photos, refreshData, showToast]);
-
-  const filteredQueue = useMemo(
-    () => photos.filter((p) => p.status === statusFilter),
-    [photos, statusFilter]
-  );
-
-  const selectedPhoto = useMemo(
-    () => photos.find((p) => p.id === selectedPhotoId) ?? filteredQueue[0] ?? null,
-    [photos, selectedPhotoId, filteredQueue]
-  );
+  }, [autoPipeline, photos, refreshData, showToast, selectedPreset, templates]);
 
   // Reset transform & load raw image when selected photo changes
   useEffect(() => {
     let cancelled = false;
-    if (!selectedPhoto) {
-      setLoadedPhotoImg(null);
-      return;
-    }
+    const resetTimer = setTimeout(() => {
+      if (cancelled) return;
+      if (!selectedPhoto) {
+        setLoadedPhotoImg(null);
+        return;
+      }
 
-    setTransform({ zoom: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 });
-    setSelectedPreset(
-      selectedPhoto.session.framePreset ||
-      activeSession?.framePreset ||
-      "gala-navy"
-    );
+      setTransform({ zoom: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 });
+      setSelectedPreset(
+        selectedPhoto.session.framePreset ||
+          activeSession?.framePreset ||
+          "gala-navy"
+      );
 
-    loadHtmlImage(selectedPhoto.rawUrl)
-      .then((img) => {
-        if (!cancelled) setLoadedPhotoImg(img);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadedPhotoImg(null);
-      });
+      loadHtmlImage(selectedPhoto.rawUrl)
+        .then((img) => {
+          if (!cancelled) setLoadedPhotoImg(img);
+        })
+        .catch(() => {
+          if (!cancelled) setLoadedPhotoImg(null);
+        });
+    }, 0);
 
     return () => {
       cancelled = true;
+      clearTimeout(resetTimer);
     };
   }, [selectedPhoto?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -480,22 +525,26 @@ export function AdminDashboardClient({
   useEffect(() => {
     let cancelled = false;
     const customUrl = selectedPhoto?.session.frameUrl || activeSession?.frameUrl;
-    if (!customUrl) {
-      setLoadedCustomFrameImg(null);
-      return;
-    }
-    loadHtmlImage(customUrl)
-      .then((img) => {
-        if (!cancelled) {
-          setLoadedCustomFrameImg(img);
-          setUseCustomFrame(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setLoadedCustomFrameImg(null);
-      });
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      if (!customUrl) {
+        setLoadedCustomFrameImg(null);
+        return;
+      }
+      loadHtmlImage(customUrl)
+        .then((img) => {
+          if (!cancelled) {
+            setLoadedCustomFrameImg(img);
+            setUseCustomFrame(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setLoadedCustomFrameImg(null);
+        });
+    }, 0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [selectedPhoto?.session.frameUrl, activeSession?.frameUrl]);
 
@@ -865,6 +914,11 @@ export function AdminDashboardClient({
       icon: <Layers className="w-4 h-4" />,
     },
     {
+      id: "pricing",
+      label: "Harga Foto & QRIS",
+      icon: <Banknote className="w-4 h-4" />,
+    },
+    {
       id: "gallery",
       label: "Galeri Publik",
       icon: <Eye className="w-4 h-4" />,
@@ -878,7 +932,7 @@ export function AdminDashboardClient({
 
   return (
     <>
-      <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row print:hidden">
+      <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-slate-50 flex flex-col lg:flex-row print:hidden">
         {/* Mobile Header */}
         <header className="lg:hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 flex items-center gap-3">
           <button
@@ -998,7 +1052,7 @@ export function AdminDashboardClient({
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 lg:p-5 max-w-[1680px] w-full mx-auto space-y-3.5">
           {/* Toast */}
           {toast && (
             <div
@@ -1014,22 +1068,21 @@ export function AdminDashboardClient({
 
           {/* TAB 1: ANTREAN & EDITOR TWIBBON */}
           {activeTab === "queue" && (
-            <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-                    Antrean Foto & Editor Twibbon
+            <div className="flex flex-col gap-3 lg:h-[calc(100vh-2.5rem)]">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                    Antrean Foto &amp; Editor Twibbon
                   </h2>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                    Kelola foto JPG dari panitia outdoor, terapkan frame twibbon,
-                    dan pantau status cetak fisik.
+                  <p className="text-xs text-slate-500 hidden xl:inline">
+                    Kelola foto JPG panitia, terapkan twibbon, dan cetak dalam 1 layar.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 self-start">
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
                   <button
                     type="button"
                     onClick={() => setAutoPipeline((v) => !v)}
-                    className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${autoPipeline
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${autoPipeline
                       ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                       : "bg-slate-100 border-slate-200 text-slate-600"
                       }`}
@@ -1039,16 +1092,16 @@ export function AdminDashboardClient({
                         }`}
                     />
                     {autoProcessingCode
-                      ? `Memproses Otomatis #${autoProcessingCode}...`
+                      ? `Memproses #${autoProcessingCode}...`
                       : autoPipeline
-                        ? "Auto-Twibbon & Publikasi: AKTIF"
+                        ? "Auto-Twibbon: AKTIF"
                         : "Auto-Twibbon: NONAKTIF"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setPrintModalOpen(true)}
                     disabled={photos.length === 0}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
                   >
                     <Printer className="w-4 h-4" />
                     Cetak ke Printer (A4 / A5)
@@ -1056,35 +1109,35 @@ export function AdminDashboardClient({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch flex-1 min-h-0">
                 {/* Left Column: Photo Queue */}
-                <section className="xl:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-extrabold text-slate-900">
+                <section className="lg:col-span-3 bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xs flex flex-col gap-2.5 lg:h-full overflow-hidden">
+                  <div className="flex items-center justify-between shrink-0">
+                    <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
                       Antrean Foto
                     </h3>
-                    <span className="text-xs font-semibold text-slate-400">
+                    <span className="text-[11px] font-bold text-slate-400">
                       Total {counts.TOTAL}
                     </span>
                   </div>
 
                   {/* Status Filter Pills */}
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-3 gap-1 shrink-0">
                     {(
                       [
                         {
                           key: "MENUNGGU_TWIBBON",
-                          label: "Menunggu Twibbon",
+                          label: "Menunggu",
                           count: counts.MENUNGGU_TWIBBON,
                         },
                         {
                           key: "SIAP_CETAK",
-                          label: "Siap Cetak",
+                          label: "Siap",
                           count: counts.SIAP_CETAK,
                         },
                         {
                           key: "SELESAI_CETAK",
-                          label: "Selesai Cetak",
+                          label: "Selesai",
                           count: counts.SELESAI_CETAK,
                         },
                       ] as const
@@ -1095,14 +1148,14 @@ export function AdminDashboardClient({
                           key={tab.key}
                           type="button"
                           onClick={() => setStatusFilter(tab.key)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer ${active
-                            ? "bg-blue-900 text-white"
+                          className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${active
+                            ? "bg-blue-900 text-white shadow-2xs"
                             : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                             }`}
                         >
-                          <span>{tab.label}</span>
+                          <span className="truncate">{tab.label}</span>
                           <span
-                            className={`px-1.5 py-0.2 rounded-full text-[10px] ${active
+                            className={`px-1.5 rounded-full text-[10px] ${active
                               ? "bg-white/20 text-white"
                               : "bg-white text-slate-700"
                               }`}
@@ -1115,7 +1168,7 @@ export function AdminDashboardClient({
                   </div>
 
                   {/* Queue Cards */}
-                  <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+                  <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-0.5 max-h-[360px] lg:max-h-none">
                     {filteredQueue.length === 0 ? (
                       <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
                         Tidak ada foto di status ini.
@@ -1129,8 +1182,8 @@ export function AdminDashboardClient({
                             key={item.id}
                             type="button"
                             onClick={() => setSelectedPhotoId(item.id)}
-                            className={`w-full text-left flex items-center gap-3 p-2.5 rounded-xl border transition cursor-pointer ${isSelected
-                              ? "border-blue-900 bg-blue-50/40 ring-2 ring-blue-900/10"
+                            className={`w-full text-left flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer ${isSelected
+                              ? "border-blue-900 bg-blue-50/50 ring-2 ring-blue-900/10"
                               : "border-slate-200 bg-white hover:bg-slate-50"
                               }`}
                           >
@@ -1138,23 +1191,23 @@ export function AdminDashboardClient({
                             <img
                               src={item.twibbonUrl || item.rawUrl}
                               alt={`Thumbnail #${item.queueCode}`}
-                              className="w-14 h-16 rounded-lg object-cover bg-slate-100 shrink-0"
+                              className="w-11 h-14 rounded-lg object-cover bg-slate-100 shrink-0"
                             />
                             <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center justify-between gap-1.5">
                                 <span className="text-xs font-extrabold text-slate-900 truncate">
-                                  #{item.queueCode}.JPG
+                                  #{item.queueCode}
                                   {item.participantName
                                     ? ` • ${item.participantName}`
                                     : ""}
                                 </span>
-                                <span className="text-[11px] text-slate-400 shrink-0">
+                                <span className="text-[10px] text-slate-400 shrink-0">
                                   {formatWibTime(item.capturedAt)}
                                 </span>
                               </div>
-                              <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                                 <span
-                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.badgeClass}`}
+                                  className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${meta.badgeClass}`}
                                 >
                                   {meta.label}
                                 </span>
@@ -1170,22 +1223,25 @@ export function AdminDashboardClient({
                   </div>
                 </section>
 
-                {/* Center Column: HTML5 Canvas Twibbon Editor */}
-                <section className="xl:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-extrabold text-slate-900">
+                {/* Center Column: Pro 2-Pane Desktop HTML5 Canvas Twibbon Studio */}
+                <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xs flex flex-col gap-3 lg:h-full overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
                         Editor Twibbon
                       </h3>
                       {selectedPhoto && (
-                        <span className="text-xs font-mono font-bold text-slate-500">
-                          #{selectedPhoto.queueCode}.JPG
+                        <span className="text-xs font-mono font-bold text-slate-500 truncate">
+                          #{selectedPhoto.queueCode}
+                          {selectedPhoto.participantName
+                            ? ` • ${selectedPhoto.participantName}`
+                            : ""}
                         </span>
                       )}
                     </div>
                     {selectedPhoto && (
                       <span
-                        className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${STATUS_META[selectedPhoto.status].badgeClass
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${STATUS_META[selectedPhoto.status].badgeClass
                           }`}
                       >
                         {STATUS_META[selectedPhoto.status].label}
@@ -1194,431 +1250,427 @@ export function AdminDashboardClient({
                   </div>
 
                   {!selectedPhoto ? (
-                    <div className="aspect-[3/4] rounded-2xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center p-6 text-center text-xs text-slate-400">
+                    <div className="flex-1 rounded-2xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center p-6 text-center text-xs text-slate-400">
                       Pilih foto dari daftar antrean di sebelah kiri untuk mulai
                       menempelkan frame twibbon.
                     </div>
                   ) : (
                     <>
-                      {/* Canvas Preview */}
-                      <div className="bg-slate-100 rounded-2xl p-3 flex items-center justify-center border border-slate-200">
-                        <canvas
-                          ref={canvasRef}
-                          className="w-full max-w-[320px] aspect-[3/4] rounded-xl shadow-md bg-slate-900"
-                        />
-                      </div>
-
-                      {/* Frame Preset Selector + Custom PNG Upload */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-slate-700">
-                            Pilih Frame Twibbon Aktif
-                          </p>
-                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer transition">
-                            <Upload className="w-3 h-3 text-blue-900" />
-                            {uploadingFrame
-                              ? "Mengunggah..."
-                              : "Upload PNG Sendiri"}
-                            <input
-                              type="file"
-                              accept="image/png"
-                              disabled={uploadingFrame}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  handleUploadCustomFrame(
-                                    selectedPhoto.sessionId,
-                                    file
-                                  );
-                                }
-                                e.target.value = "";
-                              }}
-                              className="hidden"
-                            />
-                          </label>
+                      {/* Split Studio: Canvas di kiri, Template & Slider di kanan (0 scroll!) */}
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 flex-1 min-h-0">
+                        {/* Canvas Preview */}
+                        <div className="md:col-span-6 bg-slate-100 rounded-2xl p-2.5 flex items-center justify-center border border-slate-200 min-h-[260px] lg:min-h-0 overflow-hidden">
+                          <canvas
+                            ref={canvasRef}
+                            className="h-full max-h-[380px] xl:max-h-[460px] w-auto max-w-full aspect-[3/4] rounded-xl shadow-md bg-slate-900"
+                          />
                         </div>
 
-                        {loadedCustomFrameImg && (
-                          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
-                            <button
-                              type="button"
-                              onClick={() => setUseCustomFrame(true)}
-                              className={`text-left text-[11px] font-bold cursor-pointer ${useCustomFrame
-                                ? "text-emerald-900 underline"
-                                : "text-emerald-700"
-                                }`}
-                            >
-                              ✓ Gunakan Frame Custom PNG (Hasil Upload)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleRemoveCustomFrame(selectedPhoto.sessionId)
-                              }
-                              className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
-                            >
-                              Hapus
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <p className="text-xs font-bold text-slate-700">
-                            Template Twibbon ({templates.length})
-                          </p>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setShowNewTemplateForm((v) => !v)
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[11px] font-bold cursor-pointer transition"
-                            >
-                              <Plus className="w-3 h-3" />
-                              Buat Template
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                persistTemplates(TWIBBON_PRESETS);
-                                setSelectedPreset("biru-full");
-                                showToast(
-                                  "success",
-                                  "Template bawaan dipulihkan."
-                                );
-                              }}
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer transition"
-                            >
-                              Reset
-                            </button>
-                          </div>
-                        </div>
-
-                        {showNewTemplateForm && (
-                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                            <input
-                              type="text"
-                              value={newTplName}
-                              onChange={(e) => setNewTplName(e.target.value)}
-                              placeholder="Nama template (mis. Biru Langit)"
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                            />
-                            <div className="grid grid-cols-3 gap-2 text-[10px] font-bold text-slate-600">
-                              <label className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1">
-                                <input
-                                  type="color"
-                                  value={newTplPrimary}
-                                  onChange={(e) =>
-                                    setNewTplPrimary(e.target.value)
+                        {/* Right Sub-pane: Frame Preset + Transform Controls */}
+                        <div className="md:col-span-6 flex flex-col gap-2.5 overflow-y-auto pr-0.5 min-h-0">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p className="text-[11px] font-bold text-slate-700">
+                                Frame Twibbon ({templates.length})
+                              </p>
+                              <div className="flex items-center gap-1">
+                                <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold cursor-pointer transition">
+                                  <Upload className="w-3 h-3 text-blue-900" />
+                                  {uploadingFrame ? "..." : "PNG"}
+                                  <input
+                                    type="file"
+                                    accept="image/png"
+                                    disabled={uploadingFrame}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        handleUploadCustomFrame(
+                                          selectedPhoto.sessionId,
+                                          file
+                                        );
+                                      }
+                                      e.target.value = "";
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setShowNewTemplateForm((v) => !v)
                                   }
-                                  className="w-5 h-5 rounded cursor-pointer"
-                                />
-                                Bingkai
-                              </label>
-                              <label className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1">
-                                <input
-                                  type="color"
-                                  value={newTplAccent}
-                                  onChange={(e) =>
-                                    setNewTplAccent(e.target.value)
-                                  }
-                                  className="w-5 h-5 rounded cursor-pointer"
-                                />
-                                Garis
-                              </label>
-                              <label className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1">
-                                <input
-                                  type="color"
-                                  value={newTplText}
-                                  onChange={(e) =>
-                                    setNewTplText(e.target.value)
-                                  }
-                                  className="w-5 h-5 rounded cursor-pointer"
-                                />
-                                Teks
-                              </label>
-                            </div>
-                            <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={newTplBlueQr}
-                                onChange={(e) =>
-                                  setNewTplBlueQr(e.target.checked)
-                                }
-                                className="rounded accent-sky-600"
-                              />
-                              Gunakan QR Warna Biru (Aman saat tinta hitam habis)
-                            </label>
-                            <div className="flex justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setShowNewTemplateForm(false)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-slate-600 cursor-pointer"
-                              >
-                                Batal
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const label =
-                                    newTplName.trim() ||
-                                    `Custom ${templates.length + 1}`;
-                                  const created: TwibbonPreset = {
-                                    id: `tpl-${Date.now()}`,
-                                    label,
-                                    primaryColor: newTplPrimary,
-                                    accentColor: newTplAccent,
-                                    textColor: newTplText,
-                                    badgeBg: newTplPrimary,
-                                    badgeText: newTplText,
-                                    qrColor: newTplBlueQr
-                                      ? "#0369A1"
-                                      : "#0F172A",
-                                  };
-                                  persistTemplates([...templates, created]);
-                                  setUseCustomFrame(false);
-                                  setSelectedPreset(created.id);
-                                  setNewTplName("");
-                                  setShowNewTemplateForm(false);
-                                  showToast(
-                                    "success",
-                                    `Template "${label}" dibuat!`
-                                  );
-                                }}
-                                className="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold cursor-pointer"
-                              >
-                                Simpan Template
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-2">
-                          {templates.map((preset) => {
-                            const active =
-                              !useCustomFrame && selectedPreset === preset.id;
-                            return (
-                              <div
-                                key={preset.id}
-                                className={`flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold transition ${
-                                  active
-                                    ? "border-sky-600 bg-sky-50 text-sky-900"
-                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                }`}
-                              >
+                                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[10px] font-bold cursor-pointer transition"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  Buat
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setUseCustomFrame(false);
-                                    setSelectedPreset(preset.id);
+                                    persistTemplates(TWIBBON_PRESETS);
+                                    setSelectedPreset("biru-full");
+                                    showToast(
+                                      "success",
+                                      "Template bawaan dipulihkan."
+                                    );
                                   }}
-                                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold cursor-pointer transition"
                                 >
-                                  <span
-                                    className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0"
-                                    style={{
-                                      backgroundColor: preset.primaryColor,
-                                    }}
-                                  />
-                                  <span className="truncate">
-                                    {preset.label}
-                                  </span>
+                                  Reset
                                 </button>
-                                {templates.length > 1 && (
+                              </div>
+                            </div>
+
+                            {loadedCustomFrameImg && (
+                              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                                <button
+                                  type="button"
+                                  onClick={() => setUseCustomFrame(true)}
+                                  className={`text-left text-[10px] font-bold cursor-pointer truncate ${useCustomFrame
+                                    ? "text-emerald-900 underline"
+                                    : "text-emerald-700"
+                                    }`}
+                                >
+                                  ✓ Frame Custom PNG
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRemoveCustomFrame(selectedPhoto.sessionId)
+                                  }
+                                  className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer shrink-0"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            )}
+
+                            {showNewTemplateForm && (
+                              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                                <input
+                                  type="text"
+                                  value={newTplName}
+                                  onChange={(e) => setNewTplName(e.target.value)}
+                                  placeholder="Nama template (mis. Biru Langit)"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                                />
+                                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold text-slate-600">
+                                  <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-1">
+                                    <input
+                                      type="color"
+                                      value={newTplPrimary}
+                                      onChange={(e) =>
+                                        setNewTplPrimary(e.target.value)
+                                      }
+                                      className="w-4 h-4 rounded cursor-pointer"
+                                    />
+                                    Bingkai
+                                  </label>
+                                  <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-1">
+                                    <input
+                                      type="color"
+                                      value={newTplAccent}
+                                      onChange={(e) =>
+                                        setNewTplAccent(e.target.value)
+                                      }
+                                      className="w-4 h-4 rounded cursor-pointer"
+                                    />
+                                    Garis
+                                  </label>
+                                  <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-1">
+                                    <input
+                                      type="color"
+                                      value={newTplText}
+                                      onChange={(e) =>
+                                        setNewTplText(e.target.value)
+                                      }
+                                      className="w-4 h-4 rounded cursor-pointer"
+                                    />
+                                    Teks
+                                  </label>
+                                </div>
+                                <label className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={newTplBlueQr}
+                                    onChange={(e) =>
+                                      setNewTplBlueQr(e.target.checked)
+                                    }
+                                    className="rounded accent-sky-600"
+                                  />
+                                  QR Biru (aman saat tinta hitam habis)
+                                </label>
+                                <div className="flex justify-end gap-1.5">
                                   <button
                                     type="button"
-                                    title="Hapus Template"
+                                    onClick={() => setShowNewTemplateForm(false)}
+                                    className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-600 cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => {
-                                      const remaining = templates.filter(
-                                        (t) => t.id !== preset.id
-                                      );
-                                      persistTemplates(remaining);
-                                      if (selectedPreset === preset.id) {
-                                        setSelectedPreset(
-                                          remaining[0]?.id || "biru-full"
-                                        );
-                                      }
+                                      const label =
+                                        newTplName.trim() ||
+                                        `Custom ${templates.length + 1}`;
+                                      const created: TwibbonPreset = {
+                                        id: `tpl-${Date.now()}`,
+                                        label,
+                                        primaryColor: newTplPrimary,
+                                        accentColor: newTplAccent,
+                                        textColor: newTplText,
+                                        badgeBg: newTplPrimary,
+                                        badgeText: newTplText,
+                                        qrColor: newTplBlueQr
+                                          ? "#0369A1"
+                                          : "#0F172A",
+                                      };
+                                      persistTemplates([...templates, created]);
+                                      setUseCustomFrame(false);
+                                      setSelectedPreset(created.id);
+                                      setNewTplName("");
+                                      setShowNewTemplateForm(false);
                                       showToast(
                                         "success",
-                                        `Template "${preset.label}" dihapus.`
+                                        `Template "${label}" dibuat!`
                                       );
                                     }}
-                                    className="p-0.5 rounded text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                                    className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-bold cursor-pointer"
                                   >
-                                    <X className="w-3.5 h-3.5" />
+                                    Simpan
                                   </button>
-                                )}
+                                </div>
                               </div>
-                            );
-                          })}
-                        </div>
+                            )}
 
-                        <label className="inline-flex items-center gap-2 pt-1 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={includeQrAndInfo}
-                            onChange={(e) => setIncludeQrAndInfo(e.target.checked)}
-                            className="rounded accent-blue-900"
-                          />
-                          Sertakan QR Barcode &amp; Info Lokasi Acara di Foto
-                        </label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {templates.map((preset) => {
+                                const active =
+                                  !useCustomFrame && selectedPreset === preset.id;
+                                return (
+                                  <div
+                                    key={preset.id}
+                                    className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+                                      active
+                                        ? "border-sky-600 bg-sky-50 text-sky-900"
+                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setUseCustomFrame(false);
+                                        setSelectedPreset(preset.id);
+                                      }}
+                                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                                    >
+                                      <span
+                                        className="w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                                        style={{
+                                          backgroundColor: preset.primaryColor,
+                                        }}
+                                      />
+                                      <span className="truncate">
+                                        {preset.label}
+                                      </span>
+                                    </button>
+                                    {templates.length > 1 && (
+                                      <button
+                                        type="button"
+                                        title="Hapus Template"
+                                        onClick={() => {
+                                          const remaining = templates.filter(
+                                            (t) => t.id !== preset.id
+                                          );
+                                          persistTemplates(remaining);
+                                          if (selectedPreset === preset.id) {
+                                            setSelectedPreset(
+                                              remaining[0]?.id || "biru-full"
+                                            );
+                                          }
+                                          showToast(
+                                            "success",
+                                            `Template "${preset.label}" dihapus.`
+                                          );
+                                        }}
+                                        className="p-0.5 rounded text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={includeQrAndInfo}
+                                onChange={(e) => setIncludeQrAndInfo(e.target.checked)}
+                                className="rounded accent-blue-900"
+                              />
+                              Sertakan QR &amp; Info Acara di Foto
+                            </label>
+                          </div>
+
+                          {/* Transform Controls (Kompak di samping Canvas) */}
+                          <div className="space-y-2 bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 mt-auto">
+                            <div>
+                              <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                                <span>Zoom Foto</span>
+                                <span className="font-mono">{Math.round(transform.zoom * 100)}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.8}
+                                max={2}
+                                step={0.05}
+                                value={transform.zoom}
+                                onChange={(e) =>
+                                  setTransform((t) => ({
+                                    ...t,
+                                    zoom: Number(e.target.value),
+                                  }))
+                                }
+                                className="w-full accent-blue-900 h-1.5"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                                <span>Geser Horizontal</span>
+                                <span className="font-mono">{transform.offsetX}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={-250}
+                                max={250}
+                                step={5}
+                                value={transform.offsetX}
+                                onChange={(e) =>
+                                  setTransform((t) => ({
+                                    ...t,
+                                    offsetX: Number(e.target.value),
+                                  }))
+                                }
+                                className="w-full accent-blue-900 h-1.5"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                                <span>Geser Vertikal</span>
+                                <span className="font-mono">{transform.offsetY}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={-250}
+                                max={250}
+                                step={5}
+                                value={transform.offsetY}
+                                onChange={(e) =>
+                                  setTransform((t) => ({
+                                    ...t,
+                                    offsetY: Number(e.target.value),
+                                  }))
+                                }
+                                className="w-full accent-blue-900 h-1.5"
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <span className="text-[11px] font-semibold text-slate-600">
+                                Rotasi ({transform.rotationDeg}°)
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTransform((t) => ({
+                                      ...t,
+                                      rotationDeg: (t.rotationDeg + 270) % 360,
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  -90°
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTransform((t) => ({
+                                      ...t,
+                                      rotationDeg: (t.rotationDeg + 90) % 360,
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                                >
+                                  <RotateCw className="w-3 h-3" />
+                                  +90°
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
-                      {/* Transform Controls */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-                        <div>
-                          <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
-                            <span>Zoom Foto</span>
-                            <span>{Math.round(transform.zoom * 100)}%</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0.8}
-                            max={2}
-                            step={0.05}
-                            value={transform.zoom}
-                            onChange={(e) =>
-                              setTransform((t) => ({
-                                ...t,
-                                zoom: Number(e.target.value),
-                              }))
-                            }
-                            className="w-full accent-blue-900"
-                          />
-                        </div>
-
-                        <div>
-                          <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
-                            <span>Geser Horizontal</span>
-                            <span>{transform.offsetX}px</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={-250}
-                            max={250}
-                            step={5}
-                            value={transform.offsetX}
-                            onChange={(e) =>
-                              setTransform((t) => ({
-                                ...t,
-                                offsetX: Number(e.target.value),
-                              }))
-                            }
-                            className="w-full accent-blue-900"
-                          />
-                        </div>
-
-                        <div>
-                          <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
-                            <span>Geser Vertikal</span>
-                            <span>{transform.offsetY}px</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={-250}
-                            max={250}
-                            step={5}
-                            value={transform.offsetY}
-                            onChange={(e) =>
-                              setTransform((t) => ({
-                                ...t,
-                                offsetY: Number(e.target.value),
-                              }))
-                            }
-                            className="w-full accent-blue-900"
-                          />
-                        </div>
-
-                        <div className="flex items-end justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-slate-600 self-center">
-                            Rotasi ({transform.rotationDeg}°)
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setTransform((t) => ({
-                                  ...t,
-                                  rotationDeg: (t.rotationDeg + 270) % 360,
-                                }))
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              -90°
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setTransform((t) => ({
-                                  ...t,
-                                  rotationDeg: (t.rotationDeg + 90) % 360,
-                                }))
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
-                            >
-                              <RotateCw className="w-3 h-3" />
-                              +90°
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Save & Download Buttons */}
-                      <div className="space-y-2">
+                      {/* Bottom Action Bar: 1 Baris Sejajar (Tidak Menumpuk / Terpotong) */}
+                      <div className="shrink-0 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <button
                           type="button"
                           onClick={handleSaveTwibbon}
                           disabled={savingTwibbon || !loadedPhotoImg}
-                          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold transition disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold transition disabled:opacity-50 cursor-pointer"
                         >
                           {savingTwibbon ? (
                             <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              Menyimpan JPG ke Cloudinary...
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              Menyimpan...
                             </>
                           ) : (
                             <>
-                              <Save className="w-4 h-4" />
-                              Simpan & Terapkan Twibbon (.JPG)
+                              <Save className="w-3.5 h-3.5" />
+                              Simpan Twibbon
                             </>
                           )}
                         </button>
 
                         <a
                           href={`/api/photos/${selectedPhoto.id}/download`}
-                          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold transition"
+                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold transition"
                         >
-                          <Download className="w-4 h-4" />
-                          Unduh Siap Print
+                          <Download className="w-3.5 h-3.5" />
+                          Unduh Print
                         </a>
 
                         <button
                           type="button"
                           onClick={() => setPrintModalOpen(true)}
-                          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-blue-900 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-extrabold transition cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-blue-900 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-extrabold transition cursor-pointer"
                         >
-                          <Printer className="w-4 h-4" />
-                          Cetak Langsung (2 Foto A4 / 1 Foto A5)
+                          <Printer className="w-3.5 h-3.5" />
+                          Cetak A4 / A5
                         </button>
 
                         {selectedPhoto.parentWhatsapp && (
                           <a
                             href={`https://wa.me/${selectedPhoto.parentWhatsapp}?text=${encodeURIComponent(
-                              `Assalamu'alaikum. Foto Khitan Massal Gratis Yayasan Cahaya Teladan Al Fatih untuk ${selectedPhoto.participantName ||
-                              `#${selectedPhoto.queueCode}`
-                              } (#${selectedPhoto.queueCode
-                              }) sudah siap! Silakan unduh di: ${typeof window !== "undefined"
-                                ? `${window.location.origin}/api/photos/${selectedPhoto.id}/download`
-                                : ""
-                              }`
+                              `Assalamu'alaikum. Foto Khitan Massal Yayasan Cahaya Teladan Al Fatih untuk ${
+                                selectedPhoto.participantName ||
+                                `#${selectedPhoto.queueCode}`
+                              } (#${selectedPhoto.queueCode}) sudah siap! Buka di: ${buildParticipantQrUrl(
+                                selectedPhoto
+                              )}`
                             )}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-extrabold transition"
+                            className="sm:col-span-3 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-extrabold transition"
                           >
-                            <MessageCircle className="w-4 h-4" />
-                            Kirim Link Foto ke WA Orang Tua
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            Kirim Link Personal ke WA Orang Tua
                           </a>
                         )}
                       </div>
@@ -1627,51 +1679,44 @@ export function AdminDashboardClient({
                 </section>
 
                 {/* Right Column: Active Session & Finishing Checklist */}
-                <div className="xl:col-span-3 space-y-4">
-                  {/* Active Session Card */}
-                  <section className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3">
+                <div className="lg:col-span-3 flex flex-col gap-3 lg:h-full lg:overflow-y-auto pr-0.5">
+                  {/* Active Session Card (Compact) */}
+                  <section className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs space-y-2 shrink-0">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-extrabold text-slate-900">
                         Sesi Twibbon Aktif
                       </h3>
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
                     </div>
 
                     {activeSession && (
-                      <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100">
-                        <p className="text-xs font-extrabold text-blue-900">
+                      <div className="px-2.5 py-2 rounded-xl bg-blue-50/70 border border-blue-100">
+                        <p className="text-xs font-extrabold text-blue-900 truncate">
                           {activeSession.name}
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
+                        <p className="text-[10px] text-slate-500">
                           {activeSession.timeRange}
                         </p>
                       </div>
                     )}
 
-                    <div>
-                      <label
-                        htmlFor="quick-session-select"
-                        className="block text-[11px] font-semibold text-slate-500 mb-1"
-                      >
-                        Ganti Sesi Berjalan
-                      </label>
-                      <select
-                        id="quick-session-select"
-                        value={activeSession?.id || ""}
-                        onChange={(e) => handleActivateSession(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
-                      >
-                        {sessions.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <select
+                      id="quick-session-select"
+                      aria-label="Ganti Sesi Berjalan"
+                      value={activeSession?.id || ""}
+                      onChange={(e) => handleActivateSession(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                    >
+                      {sessions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
                   </section>
 
-                  {/* Print & Finishing Status Card */}
-                  <section className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3">
+                  {/* Print & Finishing Status Card (Compact) */}
+                  <section className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs space-y-2.5 flex-1">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-extrabold text-slate-900">
                         Status Cetak &amp; Finishing
@@ -1685,9 +1730,8 @@ export function AdminDashboardClient({
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Centang berurutan 1 → 2 → 3 untuk menyelesaikan proses meja
-                      indoor:
+                    <p className="text-[10px] text-slate-500 leading-snug">
+                      Centang berurutan 1 → 2 → 3 untuk meja indoor:
                     </p>
 
                     {(() => {
@@ -1775,25 +1819,25 @@ export function AdminDashboardClient({
                       };
 
                       return (
-                        <ol className="space-y-2">
+                        <ol className="space-y-1.5">
                           <li>
                             <button
                               type="button"
                               disabled={!selectedPhoto || updatingStatus}
                               onClick={() => handleStepClick("printed")}
-                              className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${currentSteps.printed
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${currentSteps.printed
                                 ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                                 : "bg-slate-50 border-slate-200/70 text-slate-700 hover:bg-slate-100"
                                 }`}
                             >
-                              <span className="flex items-center gap-2">
+                              <span className="flex items-center gap-2 truncate">
                                 <Printer
-                                  className={`w-4 h-4 shrink-0 ${currentSteps.printed
+                                  className={`w-3.5 h-3.5 shrink-0 ${currentSteps.printed
                                     ? "text-emerald-700"
                                     : "text-blue-900"
                                     }`}
                                 />
-                                1. Cetak JPG ke kertas foto
+                                1. Cetak JPG
                               </span>
                               <span className="font-bold">
                                 {currentSteps.printed ? "✓" : "○"}
@@ -1810,19 +1854,19 @@ export function AdminDashboardClient({
                                 updatingStatus
                               }
                               onClick={() => handleStepClick("cut")}
-                              className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${currentSteps.cut
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${currentSteps.cut
                                 ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                                 : "bg-slate-50 border-slate-200/70 text-slate-700 hover:bg-slate-100"
                                 }`}
                             >
-                              <span className="flex items-center gap-2">
+                              <span className="flex items-center gap-2 truncate">
                                 <Scissors
-                                  className={`w-4 h-4 shrink-0 ${currentSteps.cut
+                                  className={`w-3.5 h-3.5 shrink-0 ${currentSteps.cut
                                     ? "text-emerald-700"
                                     : "text-blue-900"
                                     }`}
                                 />
-                                2. Potong cutter + penggaris
+                                2. Potong cutter
                               </span>
                               <span className="font-bold">
                                 {currentSteps.cut ? "✓" : "○"}
@@ -1839,19 +1883,19 @@ export function AdminDashboardClient({
                                 updatingStatus
                               }
                               onClick={() => handleStepClick("packed")}
-                              className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${currentSteps.packed
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${currentSteps.packed
                                 ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                                 : "bg-slate-50 border-slate-200/70 text-slate-700 hover:bg-slate-100"
                                 }`}
                             >
-                              <span className="flex items-center gap-2">
+                              <span className="flex items-center gap-2 truncate">
                                 <Ruler
-                                  className={`w-4 h-4 shrink-0 ${currentSteps.packed
+                                  className={`w-3.5 h-3.5 shrink-0 ${currentSteps.packed
                                     ? "text-emerald-700"
                                     : "text-blue-900"
                                     }`}
                                 />
-                                3. Masukkan plastik klip
+                                3. Plastik klip
                               </span>
                               <span className="font-bold">
                                 {currentSteps.packed ? "✓" : "○"}
@@ -1863,55 +1907,57 @@ export function AdminDashboardClient({
                     })()}
 
                     {selectedPhoto && (
-                      <div className="pt-2 space-y-2">
-                        <button
-                          type="button"
-                          disabled={
-                            updatingStatus ||
-                            selectedPhoto.status === "MENUNGGU_TWIBBON" ||
-                            selectedPhoto.status === "SIAP_CETAK"
-                          }
-                          onClick={() => {
-                            updateFinishingForPhoto(selectedPhoto.id, {
-                              printed: false,
-                              cut: false,
-                              packed: false,
-                            });
-                            void handleUpdatePhoto(selectedPhoto.id, {
-                              status: "SIAP_CETAK",
-                            });
-                          }}
-                          className="w-full py-2 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                        >
-                          {selectedPhoto.status === "SIAP_CETAK"
-                            ? "✓ Status: Siap Cetak"
-                            : "Ubah ke: Siap Cetak"}
-                        </button>
+                      <div className="pt-1.5 space-y-2">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={
+                              updatingStatus ||
+                              selectedPhoto.status === "MENUNGGU_TWIBBON" ||
+                              selectedPhoto.status === "SIAP_CETAK"
+                            }
+                            onClick={() => {
+                              updateFinishingForPhoto(selectedPhoto.id, {
+                                printed: false,
+                                cut: false,
+                                packed: false,
+                              });
+                              void handleUpdatePhoto(selectedPhoto.id, {
+                                status: "SIAP_CETAK",
+                              });
+                            }}
+                            className="py-1.5 px-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold transition disabled:opacity-50 cursor-pointer truncate"
+                          >
+                            {selectedPhoto.status === "SIAP_CETAK"
+                              ? "✓ Siap Cetak"
+                              : "Siap Cetak"}
+                          </button>
 
-                        <button
-                          type="button"
-                          disabled={
-                            updatingStatus ||
-                            selectedPhoto.status === "MENUNGGU_TWIBBON" ||
-                            selectedPhoto.status === "SELESAI_CETAK"
-                          }
-                          onClick={() => {
-                            updateFinishingForPhoto(selectedPhoto.id, {
-                              printed: true,
-                              cut: true,
-                              packed: true,
-                            });
-                            void handleUpdatePhoto(selectedPhoto.id, {
-                              status: "SELESAI_CETAK",
-                            });
-                          }}
-                          className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          {selectedPhoto.status === "SELESAI_CETAK"
-                            ? "✓ Sudah Selesai Cetak"
-                            : "Tandai Selesai Cetak"}
-                        </button>
+                          <button
+                            type="button"
+                            disabled={
+                              updatingStatus ||
+                              selectedPhoto.status === "MENUNGGU_TWIBBON" ||
+                              selectedPhoto.status === "SELESAI_CETAK"
+                            }
+                            onClick={() => {
+                              updateFinishingForPhoto(selectedPhoto.id, {
+                                printed: true,
+                                cut: true,
+                                packed: true,
+                              });
+                              void handleUpdatePhoto(selectedPhoto.id, {
+                                status: "SELESAI_CETAK",
+                              });
+                            }}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold transition disabled:opacity-50 cursor-pointer truncate"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            {selectedPhoto.status === "SELESAI_CETAK"
+                              ? "Selesai ✓"
+                              : "Selesai"}
+                          </button>
+                        </div>
 
                         <div className="pt-2 border-t border-slate-100 space-y-1.5">
                           <div className="flex items-center justify-between text-[11px]">
@@ -2778,6 +2824,174 @@ export function AdminDashboardClient({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: HARGA FOTO & QRIS */}
+          {activeTab === "pricing" && (
+            <div className="max-w-2xl mx-auto space-y-5">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-slate-900">
+                      Pengaturan Harga Unduh Foto HD (QRIS)
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Atur tarif unduh foto HD tanpa watermark untuk pengunjung
+                      publik. Perubahan langsung aktif real-time.
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold shrink-0">
+                    {savedPhotoPrice === 0
+                      ? "Gratis (Rp 0)"
+                      : formatRupiah(savedPhotoPrice)}
+                  </span>
+                </div>
+
+                {/* Preset Harga Cepat */}
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-slate-700">
+                    Pilih Cepat Tarif Foto:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {[0, 5000, 10000, 15000, 20000, 25000].map((preset) => {
+                      const active = Number(photoPriceInput) === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setPhotoPriceInput(String(preset))}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            active
+                              ? "bg-blue-900 text-white border-blue-900 shadow-xs"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          {preset === 0
+                            ? "Gratis (Rp 0)"
+                            : formatRupiah(preset)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Input Nominal Custom */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const parsedPrice = Number.parseInt(
+                      photoPriceInput.replace(/\D/g, "") || "0",
+                      10
+                    );
+                    if (
+                      !Number.isFinite(parsedPrice) ||
+                      parsedPrice < 0 ||
+                      parsedPrice > 100_000_000
+                    ) {
+                      showToast(
+                        "error",
+                        "Masukkan nominal harga yang valid (minimal Rp 0)."
+                      );
+                      return;
+                    }
+                    setSavingSettings(true);
+                    try {
+                      const res = await fetch("/api/settings", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          photoPrice: parsedPrice,
+                          medicalWhatsapp: medicalWaInput,
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!res.ok) {
+                        showToast(
+                          "error",
+                          data.error || "Gagal menyimpan harga."
+                        );
+                        return;
+                      }
+                      setSavedPhotoPrice(data.settings.photoPrice);
+                      setPhotoPriceInput(String(data.settings.photoPrice));
+                      setMedicalWaInput(data.settings.medicalWhatsapp);
+                      showToast(
+                        "success",
+                        `Harga foto diperbarui menjadi ${
+                          data.settings.photoPrice === 0
+                            ? "Gratis (Rp 0)"
+                            : formatRupiah(data.settings.photoPrice)
+                        }!`
+                      );
+                    } catch {
+                      showToast("error", "Koneksi gagal saat menyimpan pengaturan.");
+                    } finally {
+                      setSavingSettings(false);
+                    }
+                  }}
+                  className="space-y-4 pt-2 border-t border-slate-100"
+                >
+                  <div>
+                    <label
+                      htmlFor="admin-photo-price"
+                      className="block text-xs font-bold text-slate-700 mb-1.5"
+                    >
+                      Nominal Harga Unduh Foto HD (Rupiah)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                        Rp
+                      </span>
+                      <input
+                        id="admin-photo-price"
+                        type="number"
+                        min={0}
+                        step={1}
+                        inputMode="numeric"
+                        value={photoPriceInput}
+                        onChange={(e) => setPhotoPriceInput(e.target.value)}
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Bebas isi nominal berapa pun — isi{" "}
+                      <span className="font-bold">0</span> untuk unduhan gratis,
+                      atau angka berapa saja (misal{" "}
+                      <span className="font-bold">1</span>,{" "}
+                      <span className="font-bold">5000</span>,{" "}
+                      <span className="font-bold">10000</span>) untuk QRIS
+                      Midtrans.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-medical-wa"
+                      className="block text-xs font-bold text-slate-700 mb-1.5"
+                    >
+                      Nomor WhatsApp Darurat Medis (Halaman Personal QR)
+                    </label>
+                    <input
+                      id="admin-medical-wa"
+                      type="text"
+                      value={medicalWaInput}
+                      onChange={(e) => setMedicalWaInput(e.target.value)}
+                      placeholder="Contoh: 081234567890 atau 6281234567890"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    {savingSettings ? "Menyimpan..." : "Simpan Harga & Pengaturan"}
+                  </button>
+                </form>
               </div>
             </div>
           )}

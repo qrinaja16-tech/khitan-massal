@@ -8,7 +8,14 @@ const updateSessionSchema = z.object({
   shortLabel: z.string().trim().min(2).max(40).optional(),
   timeRange: z.string().trim().min(3).max(50).optional(),
   framePreset: z.string().trim().optional(),
-  frameUrl: z.string().trim().url().nullable().optional().or(z.literal("")),
+  frameUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://"), "URL frame harus menggunakan HTTPS.")
+    .nullable()
+    .optional()
+    .or(z.literal("")),
   isActive: z.boolean().optional(),
 });
 

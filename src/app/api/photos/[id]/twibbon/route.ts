@@ -105,12 +105,7 @@ export async function POST(
   } catch (error) {
     console.error("POST /api/photos/[id]/twibbon error:", error);
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Gagal menyimpan hasil twibbon JPG.",
-      },
+      { error: "Gagal menyimpan hasil twibbon JPG." },
       { status: 500 }
     );
   }

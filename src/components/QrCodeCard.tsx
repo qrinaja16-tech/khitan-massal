@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { Check, Copy, Download, Printer, QrCode } from "lucide-react";
+import { getPublicAppBaseUrl } from "@/lib/participant-url";
 
 interface QrCodeCardProps {
   targetUrl?: string;
@@ -10,20 +11,16 @@ interface QrCodeCardProps {
 }
 
 export function QrCodeCard({ targetUrl, compact = false }: QrCodeCardProps) {
-  const [resolvedUrl, setResolvedUrl] = useState(targetUrl || "");
+  const resolvedUrl = useMemo(
+    () => targetUrl || `${getPublicAppBaseUrl()}/`,
+    [targetUrl]
+  );
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!targetUrl && typeof window !== "undefined") {
-      setResolvedUrl(`${window.location.origin}/`);
-    } else if (targetUrl) {
-      setResolvedUrl(targetUrl);
-    }
-  }, [targetUrl]);
-
-  useEffect(() => {
     if (!resolvedUrl) return;
+    let active = true;
     QRCode.toDataURL(resolvedUrl, {
       width: 600,
       margin: 2,
@@ -32,8 +29,15 @@ export function QrCodeCard({ targetUrl, compact = false }: QrCodeCardProps) {
         light: "#FFFFFF",
       },
     })
-      .then((url) => setQrDataUrl(url))
-      .catch(() => setQrDataUrl(""));
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl("");
+      });
+    return () => {
+      active = false;
+    };
   }, [resolvedUrl]);
 
   const handleCopy = async () => {

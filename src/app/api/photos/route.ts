@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureBootstrapData, getCurrentSession } from "@/lib/auth";
-import { formatQueueCode } from "@/lib/format";
+import {
+  formatQueueCode,
+  toCloudinaryProtectedPreviewUrl,
+} from "@/lib/format";
 
 export async function GET(request: Request) {
   try {
@@ -98,8 +101,24 @@ export async function GET(request: Request) {
 
     const nextQueueNumber = (maxQueue._max.queueNumber ?? 0) + 1;
 
+    // Untuk akses publik, JANGAN kirim URL HD bersih — hanya kirim preview ber-watermark resolusi rendah
+    const sanitizedPhotos =
+      scope === "all"
+        ? photos
+        : photos.map((p) => {
+            const previewUrl = toCloudinaryProtectedPreviewUrl(
+              p.twibbonUrl || p.rawUrl,
+              480
+            );
+            return {
+              ...p,
+              rawUrl: previewUrl,
+              twibbonUrl: previewUrl,
+            };
+          });
+
     return NextResponse.json({
-      photos,
+      photos: sanitizedPhotos,
       sessions,
       activeSession,
       counts,

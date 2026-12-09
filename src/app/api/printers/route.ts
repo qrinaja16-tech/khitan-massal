@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { requireRole } from "@/lib/auth";
 import { validateJpgBuffer } from "@/lib/cloudinary";
@@ -244,12 +243,7 @@ try {
   } catch (error) {
     console.error("POST /api/printers error:", error);
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Gagal mengirim dokumen ke printer.",
-      },
+      { error: "Gagal mengirim dokumen ke printer." },
       { status: 500 }
     );
   } finally {

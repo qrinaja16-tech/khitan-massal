@@ -1,68 +1,25 @@
-import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
+  signSessionToken,
+  verifySessionToken,
+  type AuthRole,
+  type PanitiaJobType,
+  type SessionPayload,
+} from "@/lib/jwt";
 
-export type AuthRole = "USER" | "PANITIA" | "ADMIN";
-export type PanitiaJobType = "CAPTURE" | "PICKUP" | "ALL" | "NONE";
-
-export interface SessionPayload {
-  userId: string;
-  username: string;
-  name: string;
-  role: AuthRole;
-  panitiaJob: PanitiaJobType;
-}
-
-export const SESSION_COOKIE_NAME = "lensa26_session";
-
-function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SESSION_SECRET ||
-    "dev-only-lensa26-secret-key-change-in-production-32chars";
-  return new TextEncoder().encode(secret);
-}
-
-export async function signSessionToken(payload: SessionPayload): Promise<string> {
-  return new SignJWT({ ...payload })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime("24h")
-    .sign(getSecretKey());
-}
-
-export async function verifySessionToken(
-  token: string
-): Promise<SessionPayload | null> {
-  try {
-    const { payload } = await jwtVerify(token, getSecretKey());
-    if (
-      typeof payload.userId === "string" &&
-      typeof payload.username === "string" &&
-      typeof payload.name === "string" &&
-      (payload.role === "ADMIN" ||
-        payload.role === "PANITIA" ||
-        payload.role === "USER")
-    ) {
-      return {
-        userId: payload.userId,
-        username: payload.username,
-        name: payload.name,
-        role: payload.role,
-        panitiaJob:
-          payload.panitiaJob === "CAPTURE" ||
-          payload.panitiaJob === "PICKUP" ||
-          payload.panitiaJob === "ALL" ||
-          payload.panitiaJob === "NONE"
-            ? payload.panitiaJob
-            : "ALL",
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+export {
+  SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
+  signSessionToken,
+  verifySessionToken,
+  type AuthRole,
+  type PanitiaJobType,
+  type SessionPayload,
+};
 
 export async function getCurrentSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();

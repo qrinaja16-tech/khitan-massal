@@ -1,9 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckCircle2, Printer, RefreshCw, Scissors, X } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  Printer,
+  QrCode,
+  RefreshCw,
+  Scissors,
+  X,
+} from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import QRCode from "qrcode";
 import type { PhotoDto } from "@/types/photobooth";
 import { canvasToJpgBlob, loadHtmlImage } from "@/lib/twibbon";
+import {
+  buildParticipantQrUrl,
+  getParticipantSlug,
+} from "@/lib/participant-url";
 
 export type PaperPrintMode = "A4_2UP" | "A5_1UP";
 
@@ -25,10 +40,21 @@ interface PrintSheetModalProps {
 async function composePrintSheetJpg(options: {
   paperMode: PaperPrintMode;
   photo1Url: string;
+  photo1QrUrl?: string;
   photo2Url?: string;
+  photo2QrUrl?: string;
   showCutGuides: boolean;
+  showPersonalQr: boolean;
 }): Promise<Blob> {
-  const { paperMode, photo1Url, photo2Url, showCutGuides } = options;
+  const {
+    paperMode,
+    photo1Url,
+    photo1QrUrl,
+    photo2Url,
+    photo2QrUrl,
+    showCutGuides,
+    showPersonalQr,
+  } = options;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas tidak tersedia.");
@@ -47,6 +73,7 @@ async function composePrintSheetJpg(options: {
 
   const drawSlot = async (
     url: string,
+    qrUrl: string | undefined,
     x: number,
     y: number,
     w: number,
@@ -59,6 +86,33 @@ async function composePrintSheetJpg(options: {
     const drawX = x + (w - drawW) / 2;
     const drawY = y + (h - drawH) / 2;
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+    // Gambar QR Code dengan Quiet Zone putih di sudut kanan bawah foto
+    if (showPersonalQr && qrUrl) {
+      const qrDataUrl = await QRCode.toDataURL(qrUrl, {
+        width: 240,
+        margin: 1,
+        errorCorrectionLevel: "M",
+        color: { dark: "#0F172A", light: "#FFFFFF" },
+      });
+      const qrImg = await loadHtmlImage(qrDataUrl);
+      const qrSize = Math.round(Math.min(drawW, drawH) * 0.19);
+      const quietPad = Math.round(qrSize * 0.12);
+      const boxSize = qrSize + quietPad * 2;
+      const boxX = drawX + drawW - boxSize - Math.round(drawW * 0.035);
+      const boxY = drawY + drawH - boxSize - Math.round(drawH * 0.035);
+
+      ctx.save();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.strokeStyle = "#CBD5E1";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxSize, boxSize, 18);
+      ctx.fill();
+      ctx.stroke();
+      ctx.drawImage(qrImg, boxX + quietPad, boxY + quietPad, qrSize, qrSize);
+      ctx.restore();
+    }
 
     if (showCutGuides) {
       ctx.save();
@@ -75,14 +129,21 @@ async function composePrintSheetJpg(options: {
     const gap = 70;
     const slotW = (canvas.width - margin * 2 - gap) / 2;
     const slotH = canvas.height - margin * 2;
-    await drawSlot(photo1Url, margin, margin, slotW, slotH);
+    await drawSlot(photo1Url, photo1QrUrl, margin, margin, slotW, slotH);
     if (photo2Url) {
-      await drawSlot(photo2Url, margin + slotW + gap, margin, slotW, slotH);
+      await drawSlot(
+        photo2Url,
+        photo2QrUrl,
+        margin + slotW + gap,
+        margin,
+        slotW,
+        slotH
+      );
     }
   } else {
     const slotW = canvas.width - margin * 2;
     const slotH = canvas.height - margin * 2;
-    await drawSlot(photo1Url, margin, margin, slotW, slotH);
+    await drawSlot(photo1Url, photo1QrUrl, margin, margin, slotW, slotH);
   }
 
   return canvasToJpgBlob(canvas, 0.95);
@@ -97,6 +158,7 @@ export function PrintSheetModal({
 }: PrintSheetModalProps) {
   const [paperMode, setPaperMode] = useState<PaperPrintMode>("A4_2UP");
   const [showCutGuides, setShowCutGuides] = useState(true);
+  const [showPersonalQr, setShowPersonalQr] = useState(true);
   const [slot1Id, setSlot1Id] = useState<string>("");
   const [slot2Id, setSlot2Id] = useState<string>("");
   const [slotSearch, setSlotSearch] = useState<string>("");
@@ -232,12 +294,17 @@ export function PrintSheetModal({
 
   useEffect(() => {
     if (!isOpen || !selectedPrinter || !printerSupported) return;
-    void fetchPrintJobs(selectedPrinter);
+    const initialTimer = setTimeout(() => {
+      void fetchPrintJobs(selectedPrinter);
+    }, 0);
     const intervalMs = printingDirect || spoolerJobs.length > 0 ? 1500 : 4500;
     const timer = setInterval(() => {
       void fetchPrintJobs(selectedPrinter);
     }, intervalMs);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
   }, [
     isOpen,
     selectedPrinter,
@@ -281,11 +348,17 @@ export function PrintSheetModal({
       const blob = await composePrintSheetJpg({
         paperMode,
         photo1Url: photo1.twibbonUrl || photo1.rawUrl,
+        photo1QrUrl: buildParticipantQrUrl(photo1),
         photo2Url:
           paperMode === "A4_2UP" && photo2
             ? photo2.twibbonUrl || photo2.rawUrl
             : undefined,
+        photo2QrUrl:
+          paperMode === "A4_2UP" && photo2
+            ? buildParticipantQrUrl(photo2)
+            : undefined,
         showCutGuides,
+        showPersonalQr,
       });
 
       setPrintStage("sending");
@@ -767,17 +840,30 @@ export function PrintSheetModal({
             </div>
           </div>
 
-          {/* Cut Guide Toggle */}
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showCutGuides}
-              onChange={(e) => setShowCutGuides(e.target.checked)}
-              className="rounded accent-blue-900"
-            />
-            <Scissors className="w-3.5 h-3.5 text-slate-500" />
-            Tampilkan garis bantu potong (untuk penggaris & cutter)
-          </label>
+          {/* Cut Guide & Personal QR Toggles */}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showCutGuides}
+                onChange={(e) => setShowCutGuides(e.target.checked)}
+                className="rounded accent-blue-900"
+              />
+              <Scissors className="w-3.5 h-3.5 text-slate-500" />
+              Tampilkan garis bantu potong (untuk penggaris & cutter)
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showPersonalQr}
+                onChange={(e) => setShowPersonalQr(e.target.checked)}
+                className="rounded accent-blue-900"
+              />
+              <QrCode className="w-3.5 h-3.5 text-blue-900" />
+              Sertakan QR Code halaman personal peserta (Quiet Zone)
+            </label>
+          </div>
 
           {/* Visual Preview of Paper Sheet */}
           <div className="bg-slate-100 border border-slate-200 rounded-2xl p-4 flex items-center justify-center">
@@ -786,18 +872,41 @@ export function PrintSheetModal({
                 {[photo1, photo2].map((p, idx) => (
                   <div
                     key={idx}
-                    className={`w-full h-full flex items-center justify-center overflow-hidden ${showCutGuides
+                    className={`relative w-full h-full flex items-center justify-center overflow-hidden ${showCutGuides
                       ? "border border-dashed border-slate-400 p-1"
                       : ""
                       }`}
                   >
                     {p ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={p.twibbonUrl || p.rawUrl}
-                        alt={`Slot ${idx + 1}`}
-                        className="w-full h-full object-contain"
-                      />
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={p.twibbonUrl || p.rawUrl}
+                          alt={`Slot ${idx + 1}`}
+                          className="w-full h-full object-contain"
+                        />
+                        {showPersonalQr && (
+                          <div className="absolute bottom-2 right-2 bg-white p-2 rounded-lg shadow-md border border-slate-200">
+                            <QRCodeSVG
+                              value={buildParticipantQrUrl(p)}
+                              size={52}
+                              level="M"
+                              bgColor="#FFFFFF"
+                              fgColor="#0F172A"
+                              includeMargin={false}
+                            />
+                          </div>
+                        )}
+                        <a
+                          href={`/${getParticipantSlug(p)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-semibold"
+                        >
+                          <ExternalLink className="w-2.5 h-2.5" />
+                          Tes QR
+                        </a>
+                      </>
                     ) : (
                       <span className="text-xs text-slate-400">Kosong</span>
                     )}
@@ -807,18 +916,41 @@ export function PrintSheetModal({
             ) : (
               <div className="w-full max-w-[260px] aspect-[148/210] bg-white shadow-md rounded-lg p-3 flex items-center justify-center border border-slate-200">
                 <div
-                  className={`w-full h-full flex items-center justify-center overflow-hidden ${showCutGuides
+                  className={`relative w-full h-full flex items-center justify-center overflow-hidden ${showCutGuides
                     ? "border border-dashed border-slate-400 p-1"
                     : ""
                     }`}
                 >
                   {photo1 ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={photo1.twibbonUrl || photo1.rawUrl}
-                      alt="Slot A5"
-                      className="w-full h-full object-contain"
-                    />
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={photo1.twibbonUrl || photo1.rawUrl}
+                        alt="Slot A5"
+                        className="w-full h-full object-contain"
+                      />
+                      {showPersonalQr && (
+                        <div className="absolute bottom-2 right-2 bg-white p-2 rounded-lg shadow-md border border-slate-200">
+                          <QRCodeSVG
+                            value={buildParticipantQrUrl(photo1)}
+                            size={56}
+                            level="M"
+                            bgColor="#FFFFFF"
+                            fgColor="#0F172A"
+                            includeMargin={false}
+                          />
+                        </div>
+                      )}
+                      <a
+                        href={`/${getParticipantSlug(photo1)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-semibold"
+                      >
+                        <ExternalLink className="w-2.5 h-2.5" />
+                        Tes QR
+                      </a>
+                    </>
                   ) : (
                     <span className="text-xs text-slate-400">Kosong</span>
                   )}
@@ -874,32 +1006,60 @@ export function PrintSheetModal({
             {[photo1, photo2].map((p, idx) => (
               <div
                 key={idx}
-                className={`w-full h-full flex items-center justify-center ${showCutGuides ? "border border-dashed border-slate-400 p-1" : ""
+                className={`relative w-full h-full flex items-center justify-center ${showCutGuides ? "border border-dashed border-slate-400 p-1" : ""
                   }`}
               >
                 {p && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={p.twibbonUrl || p.rawUrl}
-                    alt={`Print Slot ${idx + 1}`}
-                    className="max-w-full max-h-full object-contain"
-                  />
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={p.twibbonUrl || p.rawUrl}
+                      alt={`Print Slot ${idx + 1}`}
+                      className="max-w-full max-h-full object-contain"
+                    />
+                    {showPersonalQr && (
+                      <div className="absolute bottom-3 right-3 bg-white p-2 rounded-lg border border-slate-200">
+                        <QRCodeSVG
+                          value={buildParticipantQrUrl(p)}
+                          size={76}
+                          level="M"
+                          bgColor="#FFFFFF"
+                          fgColor="#0F172A"
+                          includeMargin={false}
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             ))}
           </div>
         ) : (
           <div
-            className={`w-full h-full flex items-center justify-center ${showCutGuides ? "border border-dashed border-slate-400 p-1" : ""
+            className={`relative w-full h-full flex items-center justify-center ${showCutGuides ? "border border-dashed border-slate-400 p-1" : ""
               }`}
           >
             {photo1 && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={photo1.twibbonUrl || photo1.rawUrl}
-                alt="Print Slot A5"
-                className="max-w-full max-h-full object-contain"
-              />
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={photo1.twibbonUrl || photo1.rawUrl}
+                  alt="Print Slot A5"
+                  className="max-w-full max-h-full object-contain"
+                />
+                {showPersonalQr && (
+                  <div className="absolute bottom-4 right-4 bg-white p-2 rounded-lg border border-slate-200">
+                    <QRCodeSVG
+                      value={buildParticipantQrUrl(photo1)}
+                      size={88}
+                      level="M"
+                      bgColor="#FFFFFF"
+                      fgColor="#0F172A"
+                      includeMargin={false}
+                    />
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

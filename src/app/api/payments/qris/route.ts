@@ -1,0 +1,151 @@
+import crypto from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { createMidtransQrisCharge } from "@/lib/midtrans";
+import { getAppSettings } from "@/lib/settings";
+import { recordActivity } from "@/lib/activity";
+
+const createQrisSchema = z.object({
+  photoId: z.string().trim().min(5).max(64),
+});
+
+const RATE_LIMIT_MAX = 15;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const chargeAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function getClientIp(request: NextRequest): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim();
+  return request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+function checkRateLimit(ip: string): boolean {
+  const now = Date.now();
+  if (chargeAttempts.size > 500) {
+    for (const [k, v] of chargeAttempts.entries()) {
+      if (v.resetAt <= now) chargeAttempts.delete(k);
+    }
+  }
+  const entry = chargeAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    chargeAttempts.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= RATE_LIMIT_MAX) return false;
+  entry.count += 1;
+  return true;
+}
+
+export async function POST(request: NextRequest) {
+  const ip = getClientIp(request);
+  if (!checkRateLimit(ip)) {
+    return NextResponse.json(
+      { error: "Terlalu banyak permintaan QRIS. Tunggu 1 menit lalu coba lagi." },
+      { status: 429 }
+    );
+  }
+
+  try {
+    const body = await request.json().catch(() => null);
+    const parsed = createQrisSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "ID foto tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const photo = await prisma.photo.findUnique({
+      where: { id: parsed.data.photoId },
+      select: {
+        id: true,
+        queueCode: true,
+        participantName: true,
+        isPublished: true,
+      },
+    });
+
+    if (!photo) {
+      return NextResponse.json(
+        { error: "Foto tidak ditemukan." },
+        { status: 404 }
+      );
+    }
+
+    const settings = await getAppSettings();
+    const amount = settings.photoPrice;
+    if (amount <= 0) {
+      return NextResponse.json(
+        {
+          free: true,
+          amount: 0,
+          downloadUrl: `/api/photos/${photo.id}/download`,
+          photoCode: photo.queueCode,
+          participantName: photo.participantName,
+        },
+        { status: 200 }
+      );
+    }
+
+    const randomSuffix = crypto.randomBytes(4).toString("hex").toUpperCase();
+    const orderId = `L26-${photo.queueCode}-${Date.now().toString(36).toUpperCase()}-${randomSuffix}`;
+    const downloadToken = crypto.randomBytes(24).toString("hex");
+    const itemName = `Foto HD #${photo.queueCode}${
+      photo.participantName ? ` ${photo.participantName}` : ""
+    }`;
+
+    const charge = await createMidtransQrisCharge({
+      orderId,
+      grossAmount: amount,
+      photoId: photo.id,
+      itemName,
+    });
+
+    await prisma.paymentOrder.create({
+      data: {
+        orderId: charge.orderId,
+        photoId: photo.id,
+        amount,
+        status: "PENDING",
+        qrString: charge.qrString,
+        qrUrl: charge.qrUrl,
+        midtransTxId: charge.transactionId,
+        downloadToken,
+        expiresAt: charge.expiryTime,
+      },
+    });
+
+    void recordActivity({
+      action: "Buat QRIS Pembayaran",
+      category: "PAYMENT",
+      actor: "Pengunjung Publik",
+      role: "USER",
+      targetCode: photo.queueCode,
+      detail: `Order ${charge.orderId} • Rp ${amount.toLocaleString("id-ID")} untuk #${photo.queueCode}`,
+      request,
+    });
+
+    return NextResponse.json(
+      {
+        mode: charge.mode,
+        orderId: charge.orderId,
+        amount,
+        qrString: charge.qrString,
+        qrUrl: charge.qrUrl,
+        snapToken: charge.snapToken,
+        redirectUrl: charge.redirectUrl,
+        expiresAt: charge.expiryTime?.toISOString() ?? null,
+        photoCode: photo.queueCode,
+        participantName: photo.participantName,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("[PAYMENT_QRIS_CREATE_ERROR]", error);
+    return NextResponse.json(
+      { error: "Gagal membuat kode QRIS Midtrans. Silakan coba beberapa saat lagi." },
+      { status: 500 }
+    );
+  }
+}

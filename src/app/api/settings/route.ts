@@ -1,0 +1,91 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireRole } from "@/lib/auth";
+import { getAppSettings, updateAppSettings } from "@/lib/settings";
+import { recordActivity } from "@/lib/activity";
+
+const patchSettingsSchema = z.object({
+  photoPrice: z
+    .number()
+    .int("Harga harus berupa bilangan bulat.")
+    .min(0, "Harga tidak boleh negatif.")
+    .max(100_000_000, "Nominal harga terlalu besar.")
+    .optional(),
+  medicalWhatsapp: z
+    .string()
+    .trim()
+    .max(25)
+    .transform((val) => {
+      const digits = val.replace(/\D/g, "");
+      if (!digits) return "";
+      return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+    })
+    .refine(
+      (val) => val === "" || val.length >= 8,
+      "Nomor WhatsApp Medis minimal 8 digit."
+    )
+    .optional(),
+});
+
+export async function GET() {
+  try {
+    const settings = await getAppSettings();
+    return NextResponse.json({ settings });
+  } catch (error) {
+    console.error("GET /api/settings error:", error);
+    return NextResponse.json(
+      { error: "Gagal memuat pengaturan aplikasi." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const admin = await requireRole(["ADMIN"]);
+    if (!admin) {
+      return NextResponse.json(
+        { error: "Akses ditolak. Hanya Admin yang dapat mengubah pengaturan." },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const parsed = patchSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Input pengaturan tidak valid." },
+        { status: 400 }
+      );
+    }
+
+    const updated = await updateAppSettings({
+      photoPrice: parsed.data.photoPrice,
+      medicalWhatsapp:
+        parsed.data.medicalWhatsapp && parsed.data.medicalWhatsapp.length >= 8
+          ? parsed.data.medicalWhatsapp
+          : undefined,
+    });
+
+    void recordActivity({
+      action: "Update Harga Foto",
+      category: "SESSION",
+      actor: admin.name,
+      role: admin.role,
+      detail: `Harga unduh foto HD diatur ke ${
+        updated.photoPrice === 0
+          ? "Gratis (Rp 0)"
+          : `Rp ${updated.photoPrice.toLocaleString("id-ID")}`
+      }`,
+      request,
+    });
+
+    return NextResponse.json({ settings: updated });
+  } catch (error) {
+    console.error("PATCH /api/settings error:", error);
+    return NextResponse.json(
+      { error: "Gagal menyimpan pengaturan." },
+      { status: 500 }
+    );
+  }
+}

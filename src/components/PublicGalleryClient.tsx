@@ -6,60 +6,131 @@ import {
   Building2,
   Camera,
   CheckCircle2,
-  CloudCheck,
   Download,
   Images,
   LayoutDashboard,
   LogIn,
   Maximize2,
-  Printer,
   QrCode,
   ScanLine,
   Search,
   Share2,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import type { PhotoDto, TwibbonSessionDto } from "@/types/photobooth";
 import type { SessionPayload } from "@/lib/auth";
-import { formatWibTime, toCloudinaryThumbUrl } from "@/lib/format";
+import {
+  formatRupiah,
+  formatWibTime,
+  toCloudinaryProtectedPreviewUrl,
+} from "@/lib/format";
 import { QrCodeCard } from "@/components/QrCodeCard";
+import {
+  ProtectedImageBox,
+  useAntiCaptureShield,
+} from "@/components/ProtectedImageBox";
+import {
+  getSavedPaidToken,
+  QrisPaymentModal,
+} from "@/components/QrisPaymentModal";
 
 interface PublicGalleryClientProps {
   initialPhotos: PhotoDto[];
   initialSessions: TwibbonSessionDto[];
   initialActiveSession: TwibbonSessionDto | null;
   currentUser: SessionPayload | null;
+  initialPhotoPrice: number;
 }
 
 export function PublicGalleryClient({
   initialPhotos,
   initialActiveSession,
   currentUser,
+  initialPhotoPrice,
 }: PublicGalleryClientProps) {
   const [photos, setPhotos] = useState<PhotoDto[]>(initialPhotos);
   const [activeSession, setActiveSession] =
     useState<TwibbonSessionDto | null>(initialActiveSession);
+  const [photoPrice, setPhotoPrice] = useState<number>(initialPhotoPrice);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showQrModal, setShowQrModal] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
   const [lightboxPhoto, setLightboxPhoto] = useState<PhotoDto | null>(null);
+  const [paymentPhoto, setPaymentPhoto] = useState<PhotoDto | null>(null);
+  const [paidTokens, setPaidTokens] = useState<Record<string, string>>({});
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const didRecordVisitRef = useRef(false);
+  const { privacyBlur, shieldNotice } = useAntiCaptureShield();
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next: Record<string, string> = {};
+      for (const p of photos) {
+        const t = getSavedPaidToken(p.id);
+        if (t) next[p.id] = t;
+      }
+      setPaidTokens(next);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [photos]);
 
   const triggerToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2600);
   }, []);
 
+  const triggerFileDownload = useCallback((url: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, []);
+
+  const handleRequestDownload = useCallback(
+    (photo: PhotoDto) => {
+      if (photoPrice <= 0) {
+        triggerToast(
+          `Mengunduh HD #${photo.queueCode}${photo.participantName ? ` (${photo.participantName})` : ""}.JPG...`
+        );
+        triggerFileDownload(`/api/photos/${photo.id}/download`);
+        return;
+      }
+      const savedToken = paidTokens[photo.id] || getSavedPaidToken(photo.id);
+      if (savedToken) {
+        triggerToast(
+          `Mengunduh HD #${photo.queueCode}${photo.participantName ? ` (${photo.participantName})` : ""}.JPG...`
+        );
+        triggerFileDownload(
+          `/api/photos/${photo.id}/download?token=${encodeURIComponent(savedToken)}`
+        );
+        return;
+      }
+      setPaymentPhoto(photo);
+    },
+    [photoPrice, paidTokens, triggerToast, triggerFileDownload]
+  );
+
   const fetchLatest = useCallback(async () => {
     try {
-      const res = await fetch("/api/photos?scope=public", {
-        cache: "no-store",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data.photos)) setPhotos(data.photos);
-      if (data.activeSession !== undefined) setActiveSession(data.activeSession);
+      const [photosRes, settingsRes] = await Promise.all([
+        fetch("/api/photos?scope=public", { cache: "no-store" }),
+        fetch("/api/settings", { cache: "no-store" }),
+      ]);
+      if (photosRes.ok) {
+        const data = await photosRes.json();
+        if (Array.isArray(data.photos)) setPhotos(data.photos);
+        if (data.activeSession !== undefined)
+          setActiveSession(data.activeSession);
+      }
+      if (settingsRes.ok) {
+        const sData = await settingsRes.json();
+        if (typeof sData.settings?.photoPrice === "number") {
+          setPhotoPrice(sData.settings.photoPrice);
+        }
+      }
     } catch {
       // Keep current state if offline briefly
     }
@@ -96,20 +167,20 @@ export function PublicGalleryClient({
 
   const heroSlides = useMemo(() => photos.slice(0, 10), [photos]);
 
-  // Preload hero slide thumbnails so transitions are instant with zero progressive scanline lag
+  // Preload hero slide watermarked previews
   useEffect(() => {
     for (const slide of heroSlides) {
-      const url = toCloudinaryThumbUrl(slide.twibbonUrl || slide.rawUrl, 640);
+      const url = toCloudinaryProtectedPreviewUrl(
+        slide.twibbonUrl || slide.rawUrl,
+        480
+      );
       const img = new window.Image();
       img.src = url;
     }
   }, [heroSlides]);
 
   useEffect(() => {
-    if (heroSlides.length <= 1) {
-      setHeroIndex(0);
-      return;
-    }
+    if (heroSlides.length <= 1) return;
     const slideTimer = setInterval(() => {
       setHeroIndex((prev) => (prev + 1) % heroSlides.length);
     }, 3500);
@@ -125,7 +196,16 @@ export function PublicGalleryClient({
     currentUser?.role === "ADMIN" ? "Dashboard Admin" : "Dashboard Panitia";
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div
+      className="min-h-screen flex flex-col bg-slate-50 text-slate-900 select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {shieldNotice && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[80] max-w-md w-[92%] px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2 border border-amber-400/40">
+          <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{shieldNotice}</span>
+        </div>
+      )}
       {/* 1. NAVBAR */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-3">
@@ -272,17 +352,19 @@ export function PublicGalleryClient({
                 <div className="grid grid-cols-12 gap-3 items-stretch">
                   <div className="col-span-7 relative aspect-[3/4] rounded-xl overflow-hidden border-2 border-[#047857] bg-white">
                     {featuredPhoto ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
+                      <ProtectedImageBox
                         key={featuredPhoto.id}
-                        src={toCloudinaryThumbUrl(
+                        src={toCloudinaryProtectedPreviewUrl(
                           featuredPhoto.twibbonUrl || featuredPhoto.rawUrl,
-                          640
+                          480
                         )}
-                        alt={`Foto peserta #${featuredPhoto.queueCode} Khitan Massal Gratis`}
-                        decoding="async"
+                        alt={`Pratinjau peserta #${featuredPhoto.queueCode}`}
+                        watermarkLabel="LENSA26 PREVIEW"
+                        className="w-full h-full"
+                        loading="eager"
                         fetchPriority="high"
-                        className="w-full h-full object-cover transition-opacity duration-300"
+                        obscured={privacyBlur}
+                        showLockBadge={photoPrice > 0 && !paidTokens[featuredPhoto.id]}
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-slate-400 bg-slate-100">
@@ -292,12 +374,12 @@ export function PublicGalleryClient({
                         </span>
                       </div>
                     )}
-                    <div className="absolute inset-x-0 bottom-0 bg-[#065F46] px-3 py-2 flex items-center justify-between">
+                    <div className="absolute inset-x-0 bottom-0 bg-[#065F46] px-3 py-2 flex items-center justify-between z-10">
                       <span className="text-[11px] font-semibold text-white">
                         AL FATIH • 26 DES
                       </span>
                       <span className="font-mono text-[11px] font-medium text-[#FEF3C7]">
-                        JPG
+                        QRIS HD
                       </span>
                     </div>
                   </div>
@@ -320,13 +402,23 @@ export function PublicGalleryClient({
                     </button>
 
                     {featuredPhoto ? (
-                      <a
-                        href={`/api/photos/${featuredPhoto.id}/download`}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold transition-colors"
+                      <button
+                        type="button"
+                        onClick={() => handleRequestDownload(featuredPhoto)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold transition-colors cursor-pointer"
                       >
-                        <Download className="w-4 h-4" />
-                        Unduh JPG
-                      </a>
+                        {photoPrice <= 0 || paidTokens[featuredPhoto.id] ? (
+                          <>
+                            <Download className="w-4 h-4" />
+                            Unduh HD ✓
+                          </>
+                        ) : (
+                          <>
+                            <QrCode className="w-4 h-4" />
+                            Bayar {formatRupiah(photoPrice)}
+                          </>
+                        )}
+                      </button>
                     ) : (
                       <a
                         href="#galeri-live"
@@ -580,10 +672,12 @@ export function PublicGalleryClient({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
                 {filteredPhotos.map((photo, idx) => {
-                  const displayUrl = toCloudinaryThumbUrl(
+                  const displayUrl = toCloudinaryProtectedPreviewUrl(
                     photo.twibbonUrl || photo.rawUrl,
-                    540
+                    480
                   );
+                  const unlocked =
+                    photoPrice <= 0 || Boolean(paidTokens[photo.id]);
                   return (
                     <article
                       key={photo.id}
@@ -593,23 +687,25 @@ export function PublicGalleryClient({
                         onClick={() => setLightboxPhoto(photo)}
                         className="relative aspect-[3/4] bg-slate-100 overflow-hidden cursor-pointer"
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <ProtectedImageBox
                           src={displayUrl}
-                          alt={`Foto peserta #${photo.queueCode} Khitan Massal Gratis`}
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          alt={`Pratinjau peserta #${photo.queueCode}`}
+                          watermarkLabel="LENSA26 PREVIEW"
+                          className="w-full h-full"
+                          imgClassName="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           loading={idx < 8 ? "eager" : "lazy"}
-                          decoding="async"
+                          obscured={privacyBlur}
+                          showLockBadge={!unlocked}
                         />
-                        <div className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center backdrop-blur-xs">
+                        <div className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center backdrop-blur-xs">
                           <Maximize2 className="w-4 h-4" />
                         </div>
-                        <div className="absolute inset-x-0 bottom-0 bg-[#065F46] px-3 py-2 flex items-center justify-between">
+                        <div className="absolute inset-x-0 bottom-0 z-10 bg-[#065F46] px-3 py-2 flex items-center justify-between">
                           <span className="text-[11px] font-semibold text-white">
                             KHITAN MASSAL AL FATIH
                           </span>
                           <span className="font-mono text-[11px] font-medium text-[#FEF3C7]">
-                            JPG
+                            {unlocked ? "HD ✓" : formatRupiah(photoPrice)}
                           </span>
                         </div>
                       </div>
@@ -649,18 +745,23 @@ export function PublicGalleryClient({
                       </div>
 
                       <div className="px-3.5 pb-3.5 mt-auto">
-                        <a
-                          href={`/api/photos/${photo.id}/download`}
-                          onClick={() =>
-                            triggerToast(
-                              `Mengunduh #${photo.queueCode}${photo.participantName ? ` (${photo.participantName})` : ""}.JPG...`
-                            )
-                          }
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#047857] hover:bg-[#065F46] active:scale-[0.98] text-white text-xs font-semibold transition-all"
+                        <button
+                          type="button"
+                          onClick={() => handleRequestDownload(photo)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#047857] hover:bg-[#065F46] active:scale-[0.98] text-white text-xs font-semibold transition-all cursor-pointer"
                         >
-                          <Download className="w-4 h-4" />
-                          Unduh JPG
-                        </a>
+                          {unlocked ? (
+                            <>
+                              <Download className="w-4 h-4" />
+                              Unduh HD ✓
+                            </>
+                          ) : (
+                            <>
+                              <QrCode className="w-4 h-4" />
+                              Bayar QRIS ({formatRupiah(photoPrice)})
+                            </>
+                          )}
+                        </button>
                       </div>
                     </article>
                   );
@@ -728,11 +829,18 @@ export function PublicGalleryClient({
             </div>
 
             <div className="bg-slate-950 flex items-center justify-center max-h-[65vh] overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={lightboxPhoto.twibbonUrl || lightboxPhoto.rawUrl}
+              <ProtectedImageBox
+                src={toCloudinaryProtectedPreviewUrl(
+                  lightboxPhoto.twibbonUrl || lightboxPhoto.rawUrl,
+                  540
+                )}
                 alt={`Pratinjau #${lightboxPhoto.queueCode}`}
-                className="max-h-[65vh] w-auto object-contain"
+                watermarkLabel="LENSA26 PREVIEW"
+                className="w-full max-h-[65vh] aspect-[3/4]"
+                imgClassName="w-full h-full object-contain"
+                loading="eager"
+                obscured={privacyBlur}
+                showLockBadge={photoPrice > 0 && !paidTokens[lightboxPhoto.id]}
               />
             </div>
 
@@ -759,16 +867,23 @@ export function PublicGalleryClient({
                 Bagikan
               </button>
 
-              <a
-                href={`/api/photos/${lightboxPhoto.id}/download`}
-                onClick={() =>
-                  triggerToast(`Mengunduh #${lightboxPhoto.queueCode}.JPG...`)
-                }
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold transition"
+              <button
+                type="button"
+                onClick={() => handleRequestDownload(lightboxPhoto)}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold transition cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                Unduh Soft File .JPG
-              </a>
+                {photoPrice <= 0 || paidTokens[lightboxPhoto.id] ? (
+                  <>
+                    <Download className="w-4 h-4" />
+                    Unduh Soft File HD ✓
+                  </>
+                ) : (
+                  <>
+                    <QrCode className="w-4 h-4" />
+                    Bayar QRIS &amp; Unduh ({formatRupiah(photoPrice)})
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -781,6 +896,17 @@ export function PublicGalleryClient({
           <span>{toastMessage}</span>
         </div>
       )}
+
+      {/* Modal Pembayaran QRIS Midtrans */}
+      <QrisPaymentModal
+        photo={paymentPhoto}
+        initialPrice={photoPrice}
+        onClose={() => setPaymentPhoto(null)}
+        onPaidSuccess={(photoId, token) => {
+          setPaidTokens((prev) => ({ ...prev, [photoId]: token }));
+          triggerToast("Pembayaran QRIS lunas! Foto HD sedang diunduh.");
+        }}
+      />
 
       {/* Modal QR Lokasi */}
       {showQrModal && (

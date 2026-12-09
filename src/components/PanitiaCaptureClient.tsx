@@ -74,6 +74,10 @@ export function PanitiaCaptureClient({
   const [facingMode, setFacingMode] = useState<"environment" | "user">(
     "environment"
   );
+  // Otomatis aktifkan flip horizontal (kiri ↔ kanan) untuk kamera depan HP & webcam laptop
+  // (pada laptop yang hanya punya 1 webcam, getUserMedia fallback ke webcam depan meski mode="environment")
+  const [flipHorizontal, setFlipHorizontal] = useState(true);
+  const shouldFlipHorizontal = flipHorizontal;
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -120,6 +124,10 @@ export function PanitiaCaptureClient({
         audio: false,
       });
       streamRef.current = stream;
+      const trackSettings = stream.getVideoTracks()[0]?.getSettings?.();
+      const actualFacing = trackSettings?.facingMode;
+      // Balik kiri ↔ kanan secara otomatis bila kamera depan ("user") atau webcam laptop (undefined)
+      setFlipHorizontal(actualFacing !== "environment");
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
@@ -134,8 +142,11 @@ export function PanitiaCaptureClient({
 
   useEffect(() => {
     if (activeTab !== "capture" || !canCapture) return;
-    startCamera(facingMode);
+    const initTimer = setTimeout(() => {
+      void startCamera(facingMode);
+    }, 0);
     return () => {
+      clearTimeout(initTimer);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -194,7 +205,13 @@ export function PanitiaCaptureClient({
     const offsetX = (targetW - drawW) / 2;
     const offsetY = (targetH - drawH) / 2;
 
+    ctx.save();
+    if (shouldFlipHorizontal) {
+      ctx.translate(targetW, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(video, offsetX, offsetY, drawW, drawH);
+    ctx.restore();
 
     canvas.toBlob(
       (blob) => {
@@ -601,6 +618,9 @@ export function PanitiaCaptureClient({
                       ref={videoRef}
                       playsInline
                       muted
+                      style={{
+                        transform: shouldFlipHorizontal ? "scaleX(-1)" : "none",
+                      }}
                       className="w-full h-full object-cover"
                     />
                     {!cameraReady && (
@@ -615,18 +635,28 @@ export function PanitiaCaptureClient({
                 )}
 
                 {!capturedPreviewUrl && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFacingMode((prev) =>
-                        prev === "environment" ? "user" : "environment"
-                      )
-                    }
-                    title="Ganti Kamera Depan/Belakang"
-                    className="absolute top-3 right-3 w-9 h-9 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white flex items-center justify-center backdrop-blur-xs transition cursor-pointer"
-                  >
-                    <SwitchCamera className="w-4 h-4" />
-                  </button>
+                  <div className="absolute top-3 right-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFlipHorizontal((v) => !v)}
+                      title="Balik kiri-kanan kamera (Flip Horizontal)"
+                      className="px-2.5 h-9 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center backdrop-blur-xs transition cursor-pointer"
+                    >
+                      {flipHorizontal ? "Flip ↔ Aktif" : "Flip ↔ Mati"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFacingMode((prev) =>
+                          prev === "environment" ? "user" : "environment"
+                        )
+                      }
+                      title="Ganti Kamera Depan/Belakang"
+                      className="w-9 h-9 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white flex items-center justify-center backdrop-blur-xs transition cursor-pointer"
+                    >
+                      <SwitchCamera className="w-4 h-4" />
+                    </button>
+                  </div>
                 )}
 
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent px-3.5 py-2.5 flex items-center justify-between text-[11px] font-semibold text-white/90">

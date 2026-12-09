@@ -1,13 +1,81 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/jwt";
+
+function isPublicApiRequest(request: NextRequest): boolean {
+  const { pathname, searchParams } = request.nextUrl;
+  const method = request.method.toUpperCase();
+
+  if (pathname === "/api/auth/login" || pathname === "/api/auth/logout") {
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/photos") {
+    return searchParams.get("scope") !== "all";
+  }
+  if (
+    method === "GET" &&
+    /^\/api\/photos\/[^/]+\/download$/.test(pathname)
+  ) {
+    return true;
+  }
+  if (method === "POST" && pathname === "/api/activity/visit") {
+    return true;
+  }
+  if (method === "POST" && pathname === "/api/payments/qris") {
+    return true;
+  }
+  if (method === "GET" && /^\/api\/payments\/[^/]+\/status$/.test(pathname)) {
+    return true;
+  }
+  if (method === "POST" && pathname === "/api/payments/webhook") {
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/settings") {
+    return true;
+  }
+
+  return false;
+}
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (pathname.startsWith("/api/") && isPublicApiRequest(request)) {
+    return NextResponse.next();
+  }
+
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = token ? await verifySessionToken(token) : null;
 
-  // Protect /admin routes (ADMIN only)
+  // 1. Proteksi semua rute API terproteksi (Zero-Trust)
+  if (pathname.startsWith("/api/")) {
+    if (!session) {
+      return NextResponse.json(
+        { error: "Tidak terautentikasi. Silakan login terlebih dahulu." },
+        { status: 401 }
+      );
+    }
+
+    const adminOnlyApi =
+      pathname.startsWith("/api/users") ||
+      pathname.startsWith("/api/printers") ||
+      pathname.startsWith("/api/activity") ||
+      /^\/api\/photos\/[^/]+\/twibbon$/.test(pathname) ||
+      (pathname.startsWith("/api/photos/") && request.method === "DELETE") ||
+      (pathname.startsWith("/api/sessions") && request.method !== "GET") ||
+      (pathname.startsWith("/api/settings") && request.method !== "GET");
+
+    if (adminOnlyApi && session.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Akses ditolak. Memerlukan hak Admin." },
+        { status: 403 }
+      );
+    }
+
+    return NextResponse.next();
+  }
+
+  // 2. Proteksi halaman /admin (ADMIN only)
   if (pathname.startsWith("/admin")) {
     if (!session || session.role !== "ADMIN") {
       const loginUrl = new URL("/login", request.url);
@@ -17,7 +85,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // Protect /panitia routes (PANITIA or ADMIN)
+  // 3. Proteksi halaman /panitia (PANITIA atau ADMIN)
   if (pathname.startsWith("/panitia")) {
     if (!session || (session.role !== "PANITIA" && session.role !== "ADMIN")) {
       const loginUrl = new URL("/login", request.url);
@@ -31,5 +99,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/panitia/:path*"],
+  matcher: ["/admin/:path*", "/panitia/:path*", "/api/:path*"],
 };

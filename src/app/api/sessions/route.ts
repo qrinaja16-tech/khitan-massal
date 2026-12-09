@@ -9,7 +9,13 @@ const createSessionSchema = z.object({
   shortLabel: z.string().trim().min(2, "Label singkat wajib diisi.").max(40),
   timeRange: z.string().trim().min(3, "Rentang waktu wajib diisi.").max(50),
   framePreset: z.string().trim().default("gala-navy"),
-  frameUrl: z.string().trim().url().optional().or(z.literal("")),
+  frameUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => u.startsWith("https://"), "URL frame harus menggunakan HTTPS.")
+    .optional()
+    .or(z.literal("")),
   isActive: z.boolean().optional().default(false),
 });
 
