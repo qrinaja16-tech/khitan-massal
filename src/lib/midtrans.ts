@@ -24,7 +24,11 @@ export function getPhotoDownloadPrice(): number {
 }
 
 export function isMidtransProduction(): boolean {
-  return cleanEnv(process.env.MIDTRANS_IS_PRODUCTION).toLowerCase() === "true";
+  const flag = cleanEnv(process.env.MIDTRANS_IS_PRODUCTION).toLowerCase();
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  const key = cleanEnv(process.env.MIDTRANS_SERVER_KEY);
+  return key.startsWith("Mid-server-") && !key.startsWith("SB-");
 }
 
 function getMidtransApiBase(): string {
@@ -42,7 +46,7 @@ function getMidtransSnapBase(): string {
 function getMidtransServerKey(): string {
   const key = cleanEnv(process.env.MIDTRANS_SERVER_KEY);
   if (!key) {
-    throw new Error("MIDTRANS_SERVER_KEY belum dikonfigurasi.");
+    throw new Error("MIDTRANS_KEY_MISSING");
   }
   return key;
 }
@@ -220,9 +224,10 @@ export async function createMidtransQrisCharge(params: {
   console.error("[MIDTRANS_SNAP_QRIS_FAILED]", {
     orderId: params.orderId,
     httpStatus: snapRes.status,
+    isProd: isMidtransProduction(),
     errors: snapData.error_messages,
   });
-  throw new Error("MIDTRANS_CHARGE_FAILED");
+  throw new Error(`MIDTRANS_HTTP_${snapRes.status}`);
 }
 
 export type MappedPaymentStatus = "PENDING" | "PAID" | "EXPIRED" | "FAILED";

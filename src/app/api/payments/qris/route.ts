@@ -143,9 +143,13 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     console.error("[PAYMENT_QRIS_CREATE_ERROR]", error);
-    return NextResponse.json(
-      { error: "Gagal membuat kode QRIS Midtrans. Silakan coba beberapa saat lagi." },
-      { status: 500 }
-    );
+    const code = error instanceof Error ? error.message : "UNKNOWN";
+    const msg =
+      code === "MIDTRANS_KEY_MISSING"
+        ? "MIDTRANS_SERVER_KEY belum terpasang di Environment Variables Vercel (simpan lalu Redeploy)."
+        : code === "MIDTRANS_HTTP_401"
+          ? "Autentikasi Midtrans ditolak (401). Periksa MIDTRANS_SERVER_KEY & MIDTRANS_IS_PRODUCTION=true di Vercel."
+          : `Gagal membuat kode QRIS Midtrans (${code}). Silakan coba beberapa saat lagi.`;
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
