@@ -115,7 +115,7 @@ interface ProtectedImageBoxProps {
 export function ProtectedImageBox({
   src,
   alt,
-  watermarkLabel = "LENSA26 PREVIEW",
+  watermarkLabel = "ADVERTA MEDIA",
   className = "",
   imgClassName = "w-full h-full object-cover",
   loading = "lazy",

@@ -3,7 +3,8 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Camera, Eye, EyeOff, LogIn, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, LogIn, ShieldCheck } from "lucide-react";
+import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 function LoginForm() {
   const router = useRouter();
@@ -80,15 +81,15 @@ function LoginForm() {
 
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 sm:p-8">
           <div className="flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-2xl bg-blue-900 text-white flex items-center justify-center shadow-xs">
-              <Camera className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-xs p-2">
+              <AdvertaLogoMark className="w-full h-full" />
             </div>
             <div>
               <h1 className="text-xl font-extrabold text-slate-900">
-                Portal Petugas Lensa26
+                Adverta Media
               </h1>
               <p className="text-xs text-slate-500">
-                Masuk sebagai Panitia Outdoor atau Admin Indoor
+                Portal Petugas — Panitia Outdoor &amp; Admin Indoor
               </p>
             </div>
           </div>

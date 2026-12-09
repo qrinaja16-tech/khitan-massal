@@ -25,9 +25,9 @@ const splineSansMono = Spline_Sans_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih",
+  title: "Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih | Adverta Media",
   description:
-    "Galeri & Dokumentasi Foto Khitan Massal Gratis (26 Desember 2026) — Yayasan Cahaya Teladan Al Fatih, Paiton, Probolinggo.",
+    "Galeri & Dokumentasi Foto Khitan Massal Gratis (26 Desember 2026) — Yayasan Cahaya Teladan Al Fatih, Paiton, Probolinggo. Powered by Adverta Media.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

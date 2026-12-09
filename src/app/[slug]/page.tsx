@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Ban,
   PhoneCall,
-  Camera,
   Sparkles,
   ArrowLeft,
 } from "lucide-react";
@@ -16,13 +15,14 @@ import { participantSlugSchema } from "@/lib/validations";
 import { toCloudinaryProtectedPreviewUrl } from "@/lib/format";
 import { getAppSettings } from "@/lib/settings";
 import { PersonalPhotoClient } from "@/components/PersonalPhotoClient";
+import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 export const dynamic = "force-dynamic";
 
 // Privasi Anak: blokir indeksasi mesin pencari (Google, Bing, dll.)
 export const metadata: Metadata = {
-  title: "Dokumentasi Peserta — Khitan Massal Gratis | Lensa26",
-  description: "Halaman dokumentasi foto personal peserta Khitan Massal Gratis.",
+  title: "Dokumentasi Peserta — Khitan Massal Gratis | Adverta Media",
+  description: "Halaman dokumentasi foto personal peserta Khitan Massal Gratis — Adverta Media.",
   robots: {
     index: false,
     follow: false,
@@ -219,16 +219,16 @@ export default async function PersonalParticipantPage({ params }: PageProps) {
         </section>
       </main>
 
-      {/* Footer Logo Lensa26 & Ruang Sponsor */}
+      {/* Footer Logo Adverta Media & Ruang Sponsor */}
       <footer className="mt-8 border-t border-slate-200 bg-white">
         <div className="max-w-xl mx-auto px-4 py-6 space-y-5 text-center">
           <div className="inline-flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-900 text-white flex items-center justify-center shadow-xs">
-              <Camera className="w-4 h-4" />
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-xs p-1.5">
+              <AdvertaLogoMark className="w-full h-full" />
             </div>
             <div className="text-left">
               <p className="text-sm font-extrabold text-slate-900 leading-none">
-                Lensa26
+                Adverta Media
               </p>
               <p className="text-[11px] text-slate-500">
                 Yayasan Cahaya Teladan Al Fatih
@@ -253,7 +253,7 @@ export default async function PersonalParticipantPage({ params }: PageProps) {
           </div>
 
           <p className="text-[11px] text-slate-400">
-            © 2026 Lensa26 • Khitan Massal Gratis — Paiton, Probolinggo
+            © 2026 Adverta Media • Khitan Massal Gratis — Paiton, Probolinggo
           </p>
         </div>
       </footer>

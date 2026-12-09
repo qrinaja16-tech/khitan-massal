@@ -34,6 +34,7 @@ import {
   getSavedPaidToken,
   QrisPaymentModal,
 } from "@/components/QrisPaymentModal";
+import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 interface PublicGalleryClientProps {
   initialPhotos: PhotoDto[];
@@ -359,7 +360,7 @@ export function PublicGalleryClient({
                           480
                         )}
                         alt={`Pratinjau peserta #${featuredPhoto.queueCode}`}
-                        watermarkLabel="LENSA26 PREVIEW"
+                        watermarkLabel="ADVERTA MEDIA"
                         className="w-full h-full"
                         loading="eager"
                         fetchPriority="high"
@@ -690,7 +691,7 @@ export function PublicGalleryClient({
                         <ProtectedImageBox
                           src={displayUrl}
                           alt={`Pratinjau peserta #${photo.queueCode}`}
-                          watermarkLabel="LENSA26 PREVIEW"
+                          watermarkLabel="ADVERTA MEDIA"
                           className="w-full h-full"
                           imgClassName="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           loading={idx < 8 ? "eager" : "lazy"}
@@ -785,9 +786,22 @@ export function PublicGalleryClient({
               pengelolaan twibbon dan cetak dikelola oleh panitia/admin.
             </p>
           </div>
-          <span className="text-xs font-semibold text-slate-500 shrink-0">
-            © 2026 Yayasan Cahaya Teladan Al Fatih
-          </span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+              <span className="text-[11px] font-medium text-slate-500">
+                Powered by
+              </span>
+              <span className="w-5 h-5 rounded-md bg-slate-900 text-white p-1 flex items-center justify-center">
+                <AdvertaLogoMark className="w-full h-full" />
+              </span>
+              <span className="text-xs font-extrabold tracking-tight text-slate-900">
+                Adverta Media
+              </span>
+            </div>
+            <span className="text-xs font-semibold text-slate-500">
+              © 2026 Yayasan Cahaya Teladan Al Fatih
+            </span>
+          </div>
         </div>
       </footer>
 
@@ -835,7 +849,7 @@ export function PublicGalleryClient({
                   540
                 )}
                 alt={`Pratinjau #${lightboxPhoto.queueCode}`}
-                watermarkLabel="LENSA26 PREVIEW"
+                watermarkLabel="ADVERTA MEDIA"
                 className="w-full max-h-[65vh] aspect-[3/4]"
                 imgClassName="w-full h-full object-contain"
                 loading="eager"
