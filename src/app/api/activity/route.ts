@@ -3,13 +3,21 @@ import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { getServerWifiIps } from "@/lib/activity";
 
-function getWibHourLabel(date: Date): string {
-  const hour = new Intl.DateTimeFormat("id-ID", {
+function getWibHourKeyAndLabel(date: Date): { key: string; label: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
     hour: "2-digit",
     hour12: false,
     timeZone: "Asia/Jakarta",
-  }).format(date);
-  return `${hour.padStart(2, "0")}:00`;
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || "00";
+  const hour = get("hour") === "24" ? "00" : get("hour").padStart(2, "0");
+  return {
+    key: `${get("year")}-${get("month")}-${get("day")} ${hour}:00`,
+    label: `${hour}:00`,
+  };
 }
 
 export async function GET(request: Request) {
@@ -25,9 +33,11 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const category = searchParams.get("category");
 
+    // Di MySQL/TiDB, targetCode NULL tidak cocok dengan NOT: { targetCode: "UMUM" },
+    // jadi wajib pakai OR: [{ targetCode: null }, { targetCode: { not: "UMUM" } }]
     const landingVisitWhere = {
       category: "VISIT",
-      NOT: { targetCode: "UMUM" },
+      OR: [{ targetCode: null }, { targetCode: { not: "UMUM" } }],
     };
 
     const umumVisitWhere = {
@@ -92,9 +102,9 @@ export async function GET(request: Request) {
     >();
 
     for (const item of [...recentAllForChart].reverse()) {
-      const hour = getWibHourLabel(item.createdAt);
-      const entry = buckets.get(hour) ?? {
-        hour,
+      const { key, label } = getWibHourKeyAndLabel(item.createdAt);
+      const entry = buckets.get(key) ?? {
+        hour: label,
         visits: 0,
         umumVisits: 0,
         actions: 0,
@@ -109,7 +119,7 @@ export async function GET(request: Request) {
       } else {
         entry.actions += 1;
       }
-      buckets.set(hour, entry);
+      buckets.set(key, entry);
     }
 
     const hourlyStats = Array.from(buckets.values()).slice(-12);
