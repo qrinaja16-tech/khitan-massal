@@ -1,4 +1,4 @@
-export const DEFAULT_PUBLIC_APP_URL = "https://khitan-massal.vercel.app";
+export const DEFAULT_PUBLIC_APP_URL = "https://adverta-khitan.vercel.app";
 
 export function getPublicAppBaseUrl(): string {
   const envUrl = (process.env.NEXT_PUBLIC_APP_URL || "").trim();
