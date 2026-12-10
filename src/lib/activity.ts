@@ -43,6 +43,7 @@ export function parseDeviceInfo(userAgent: string | null): string {
 }
 
 export function getServerWifiIps(): string[] {
+  if (process.env.VERCEL) return [];
   const interfaces = os.networkInterfaces();
   const ips: string[] = [];
 
@@ -50,7 +51,11 @@ export function getServerWifiIps(): string[] {
     const list = interfaces[name];
     if (!list) continue;
     for (const iface of list) {
-      if (iface.family === "IPv4" && !iface.internal) {
+      if (
+        iface.family === "IPv4" &&
+        !iface.internal &&
+        !iface.address.startsWith("169.254.")
+      ) {
         ips.push(iface.address);
       }
     }

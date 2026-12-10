@@ -2408,11 +2408,12 @@ export function AdminDashboardClient({
                   <p className="font-mono text-sm font-extrabold text-blue-900 mt-1.5 break-all">
                     {serverWifiIps.length > 0
                       ? serverWifiIps.map((ip) => `${ip}:3000`).join("  •  ")
-                      : "localhost:3000"}
+                      : "https://adverta-khitan.vercel.app"}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Alamat WiFi ini bisa dibuka dari HP panitia/pengunjung dalam 1
-                    jaringan WiFi
+                    {serverWifiIps.length > 0
+                      ? "Alamat WiFi lokal untuk perangkat dalam 1 jaringan"
+                      : "Server online aktif di Vercel Cloud"}
                   </p>
                 </div>
               </div>

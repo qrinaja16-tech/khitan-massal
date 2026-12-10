@@ -212,7 +212,7 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
 
                 return (
                   <g
-                    key={d.hour}
+                    key={`${d.hour}-${i}`}
                     onMouseEnter={() => setHoverIndex(i)}
                     onMouseLeave={() => setHoverIndex(null)}
                     onClick={() => setHoverIndex(i)}
