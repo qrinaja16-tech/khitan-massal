@@ -6,6 +6,9 @@ import {
   isFreeWindowActive,
 } from "@/lib/pricing";
 
+export const DEFAULT_UMUM_CLOSED_MESSAGE =
+  "Mohon maaf, pendaftaran Khitan Massal Gratis saat ini telah ditutup. Terima kasih atas antusiasme Bapak/Ibu.";
+
 export interface AppSettingsDto {
   photoPrice: number;
   effectivePhotoPrice: number;
@@ -13,6 +16,14 @@ export interface AppSettingsDto {
   freeUntilAt: string | null;
   isFreeWindowActive: boolean;
   medicalWhatsapp: string;
+  umumIsOpen: boolean;
+  umumRegisteredCount: number;
+  umumQuota: number;
+  umumAdmin1Name: string;
+  umumAdmin1Phone: string;
+  umumAdmin2Name: string;
+  umumAdmin2Phone: string;
+  umumClosedMessage: string;
 }
 
 interface RawCachedSettings {
@@ -20,6 +31,14 @@ interface RawCachedSettings {
   medicalWhatsapp: string;
   freeUntilEnabled: boolean;
   freeUntilAt: string | null;
+  umumIsOpen: boolean;
+  umumRegisteredCount: number;
+  umumQuota: number;
+  umumAdmin1Name: string;
+  umumAdmin1Phone: string;
+  umumAdmin2Name: string;
+  umumAdmin2Phone: string;
+  umumClosedMessage: string;
 }
 
 const CACHE_TTL_MS = 5000;
@@ -45,6 +64,14 @@ function enrichSettings(raw: RawCachedSettings): AppSettingsDto {
     freeUntilAt: raw.freeUntilAt,
     isFreeWindowActive: freeActive,
     medicalWhatsapp: raw.medicalWhatsapp,
+    umumIsOpen: raw.umumIsOpen,
+    umumRegisteredCount: raw.umumRegisteredCount,
+    umumQuota: raw.umumQuota,
+    umumAdmin1Name: raw.umumAdmin1Name,
+    umumAdmin1Phone: raw.umumAdmin1Phone,
+    umumAdmin2Name: raw.umumAdmin2Name,
+    umumAdmin2Phone: raw.umumAdmin2Phone,
+    umumClosedMessage: raw.umumClosedMessage,
   };
 }
 
@@ -74,6 +101,14 @@ export async function getAppSettings(
           medicalWhatsapp: defaultWa,
           freeUntilEnabled: true,
           freeUntilAt: defaultFreeUntilDate,
+          umumIsOpen: true,
+          umumRegisteredCount: 82,
+          umumQuota: 150,
+          umumAdmin1Name: "Bu Tia",
+          umumAdmin1Phone: "6283111659962",
+          umumAdmin2Name: "Bu Laila",
+          umumAdmin2Phone: "6281336946176",
+          umumClosedMessage: DEFAULT_UMUM_CLOSED_MESSAGE,
         },
       });
     }
@@ -85,6 +120,14 @@ export async function getAppSettings(
       freeUntilAt: row.freeUntilAt
         ? row.freeUntilAt.toISOString()
         : DEFAULT_FREE_UNTIL_ISO,
+      umumIsOpen: row.umumIsOpen,
+      umumRegisteredCount: row.umumRegisteredCount,
+      umumQuota: row.umumQuota,
+      umumAdmin1Name: row.umumAdmin1Name || "Bu Tia",
+      umumAdmin1Phone: row.umumAdmin1Phone || "6283111659962",
+      umumAdmin2Name: row.umumAdmin2Name || "Bu Laila",
+      umumAdmin2Phone: row.umumAdmin2Phone || "6281336946176",
+      umumClosedMessage: row.umumClosedMessage || DEFAULT_UMUM_CLOSED_MESSAGE,
     };
 
     cachedSettings = { value: raw, expiresAt: Date.now() + CACHE_TTL_MS };
@@ -96,6 +139,14 @@ export async function getAppSettings(
       medicalWhatsapp: defaultWa,
       freeUntilEnabled: true,
       freeUntilAt: DEFAULT_FREE_UNTIL_ISO,
+      umumIsOpen: true,
+      umumRegisteredCount: 82,
+      umumQuota: 150,
+      umumAdmin1Name: "Bu Tia",
+      umumAdmin1Phone: "6283111659962",
+      umumAdmin2Name: "Bu Laila",
+      umumAdmin2Phone: "6281336946176",
+      umumClosedMessage: DEFAULT_UMUM_CLOSED_MESSAGE,
     });
   }
 }
@@ -105,6 +156,14 @@ export async function updateAppSettings(input: {
   medicalWhatsapp?: string;
   freeUntilEnabled?: boolean;
   freeUntilAt?: string | null;
+  umumIsOpen?: boolean;
+  umumRegisteredCount?: number;
+  umumQuota?: number;
+  umumAdmin1Name?: string;
+  umumAdmin1Phone?: string;
+  umumAdmin2Name?: string;
+  umumAdmin2Phone?: string;
+  umumClosedMessage?: string;
 }): Promise<AppSettingsDto> {
   const current = await getAppSettings(true);
   const nextPrice =
@@ -133,6 +192,35 @@ export async function updateAppSettings(input: {
     }
   }
 
+  const nextUmumIsOpen =
+    input.umumIsOpen !== undefined ? input.umumIsOpen : current.umumIsOpen;
+  const nextUmumRegisteredCount =
+    input.umumRegisteredCount !== undefined
+      ? input.umumRegisteredCount
+      : current.umumRegisteredCount;
+  const nextUmumQuota =
+    input.umumQuota !== undefined ? input.umumQuota : current.umumQuota;
+  const nextAdmin1Name =
+    input.umumAdmin1Name !== undefined
+      ? input.umumAdmin1Name
+      : current.umumAdmin1Name;
+  const nextAdmin1Phone =
+    input.umumAdmin1Phone !== undefined
+      ? input.umumAdmin1Phone
+      : current.umumAdmin1Phone;
+  const nextAdmin2Name =
+    input.umumAdmin2Name !== undefined
+      ? input.umumAdmin2Name
+      : current.umumAdmin2Name;
+  const nextAdmin2Phone =
+    input.umumAdmin2Phone !== undefined
+      ? input.umumAdmin2Phone
+      : current.umumAdmin2Phone;
+  const nextClosedMsg =
+    input.umumClosedMessage !== undefined
+      ? input.umumClosedMessage
+      : current.umumClosedMessage;
+
   const saved = await prisma.appSetting.upsert({
     where: { id: "default" },
     update: {
@@ -140,6 +228,14 @@ export async function updateAppSettings(input: {
       medicalWhatsapp: nextWa,
       freeUntilEnabled: nextFreeEnabled,
       freeUntilAt: nextFreeAtDate,
+      umumIsOpen: nextUmumIsOpen,
+      umumRegisteredCount: nextUmumRegisteredCount,
+      umumQuota: nextUmumQuota,
+      umumAdmin1Name: nextAdmin1Name,
+      umumAdmin1Phone: nextAdmin1Phone,
+      umumAdmin2Name: nextAdmin2Name,
+      umumAdmin2Phone: nextAdmin2Phone,
+      umumClosedMessage: nextClosedMsg,
     },
     create: {
       id: "default",
@@ -147,6 +243,14 @@ export async function updateAppSettings(input: {
       medicalWhatsapp: nextWa,
       freeUntilEnabled: nextFreeEnabled,
       freeUntilAt: nextFreeAtDate,
+      umumIsOpen: nextUmumIsOpen,
+      umumRegisteredCount: nextUmumRegisteredCount,
+      umumQuota: nextUmumQuota,
+      umumAdmin1Name: nextAdmin1Name,
+      umumAdmin1Phone: nextAdmin1Phone,
+      umumAdmin2Name: nextAdmin2Name,
+      umumAdmin2Phone: nextAdmin2Phone,
+      umumClosedMessage: nextClosedMsg,
     },
   });
 
@@ -155,6 +259,14 @@ export async function updateAppSettings(input: {
     medicalWhatsapp: saved.medicalWhatsapp,
     freeUntilEnabled: saved.freeUntilEnabled,
     freeUntilAt: saved.freeUntilAt ? saved.freeUntilAt.toISOString() : null,
+    umumIsOpen: saved.umumIsOpen,
+    umumRegisteredCount: saved.umumRegisteredCount,
+    umumQuota: saved.umumQuota,
+    umumAdmin1Name: saved.umumAdmin1Name,
+    umumAdmin1Phone: saved.umumAdmin1Phone,
+    umumAdmin2Name: saved.umumAdmin2Name,
+    umumAdmin2Phone: saved.umumAdmin2Phone,
+    umumClosedMessage: saved.umumClosedMessage,
   };
 
   cachedSettings = { value: raw, expiresAt: Date.now() + CACHE_TTL_MS };

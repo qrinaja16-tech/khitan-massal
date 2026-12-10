@@ -70,6 +70,7 @@ import {
 
 type AdminTab =
   | "queue"
+  | "umum"
   | "history"
   | "activity"
   | "users"
@@ -77,6 +78,19 @@ type AdminTab =
   | "pricing"
   | "gallery"
   | "qr";
+
+interface InitialUmumProps {
+  isOpen: boolean;
+  registeredCount: number;
+  quota: number;
+  admin1Name: string;
+  admin1Phone: string;
+  admin2Name: string;
+  admin2Phone: string;
+  closedMessage: string;
+  visits: number;
+  uniqueVisitors: number;
+}
 
 interface StaffMemberDto {
   id: string;
@@ -111,6 +125,7 @@ interface AdminDashboardClientProps {
   initialMedicalWhatsapp: string;
   initialFreeUntilEnabled: boolean;
   initialFreeUntilAt: string | null;
+  initialUmum: InitialUmumProps;
 }
 
 const STATUS_META: Record<
@@ -141,6 +156,7 @@ export function AdminDashboardClient({
   initialMedicalWhatsapp,
   initialFreeUntilEnabled,
   initialFreeUntilAt,
+  initialUmum,
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -284,6 +300,29 @@ export function AdminDashboardClient({
   const [activityLogs, setActivityLogs] = useState<ActivityLogDto[]>([]);
   const [totalVisits, setTotalVisits] = useState(0);
   const [uniqueVisitors, setUniqueVisitors] = useState(0);
+  const [umumVisits, setUmumVisits] = useState(initialUmum.visits);
+  const [umumUniqueVisitors, setUmumUniqueVisitors] = useState(
+    initialUmum.uniqueVisitors
+  );
+
+  // Pendaftaran Umum Control State
+  const [umumIsOpen, setUmumIsOpen] = useState(initialUmum.isOpen);
+  const [umumRegisteredCount, setUmumRegisteredCount] = useState(
+    initialUmum.registeredCount
+  );
+  const [umumQuota, setUmumQuota] = useState(initialUmum.quota);
+  const [umumAdmin1Name, setUmumAdmin1Name] = useState(initialUmum.admin1Name);
+  const [umumAdmin1Phone, setUmumAdmin1Phone] = useState(
+    initialUmum.admin1Phone
+  );
+  const [umumAdmin2Name, setUmumAdmin2Name] = useState(initialUmum.admin2Name);
+  const [umumAdmin2Phone, setUmumAdmin2Phone] = useState(
+    initialUmum.admin2Phone
+  );
+  const [umumClosedMessage, setUmumClosedMessage] = useState(
+    initialUmum.closedMessage
+  );
+  const [savingUmum, setSavingUmum] = useState(false);
   const [serverWifiIps, setServerWifiIps] = useState<string[]>([]);
   const [hourlyStats, setHourlyStats] = useState<HourlyStatPoint[]>([]);
   const [activityCategory, setActivityCategory] = useState<string>("ALL");
@@ -340,6 +379,9 @@ export function AdminDashboardClient({
         if (typeof data.totalVisits === "number") setTotalVisits(data.totalVisits);
         if (typeof data.uniqueVisitorCount === "number")
           setUniqueVisitors(data.uniqueVisitorCount);
+        if (typeof data.umumVisits === "number") setUmumVisits(data.umumVisits);
+        if (typeof data.umumUniqueVisitorCount === "number")
+          setUmumUniqueVisitors(data.umumUniqueVisitorCount);
         if (Array.isArray(data.serverWifiIps))
           setServerWifiIps(data.serverWifiIps);
         if (Array.isArray(data.hourlyStats)) setHourlyStats(data.hourlyStats);
@@ -363,16 +405,75 @@ export function AdminDashboardClient({
     }
   }, []);
 
+  const fetchUmumStats = useCallback(async () => {
+    try {
+      const res = await fetch("/api/umum", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.umum) {
+        if (typeof data.umum.visits === "number") setUmumVisits(data.umum.visits);
+        if (typeof data.umum.uniqueVisitors === "number")
+          setUmumUniqueVisitors(data.umum.uniqueVisitors);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  const saveUmumPatch = useCallback(
+    async (
+      payload: Record<string, unknown>,
+      successMsg = "Pengaturan pendaftaran umum berhasil disimpan!"
+    ) => {
+      setSavingUmum(true);
+      try {
+        const res = await fetch("/api/umum", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(
+            "error",
+            data.error || "Gagal menyimpan pengaturan pendaftaran umum."
+          );
+          return false;
+        }
+        if (data.umum) {
+          setUmumIsOpen(Boolean(data.umum.isOpen));
+          setUmumRegisteredCount(Number(data.umum.registeredCount));
+          setUmumQuota(Number(data.umum.quota));
+          setUmumAdmin1Name(String(data.umum.admin1?.name || "Bu Tia"));
+          setUmumAdmin1Phone(String(data.umum.admin1?.phone || "6283111659962"));
+          setUmumAdmin2Name(String(data.umum.admin2?.name || "Bu Laila"));
+          setUmumAdmin2Phone(String(data.umum.admin2?.phone || "6281336946176"));
+          setUmumClosedMessage(String(data.umum.closedMessage || ""));
+        }
+        showToast("success", successMsg);
+        return true;
+      } catch {
+        showToast("error", "Koneksi gagal saat menyimpan pengaturan umum.");
+        return false;
+      } finally {
+        setSavingUmum(false);
+      }
+    },
+    [showToast]
+  );
+
   useEffect(() => {
     const timer = setTimeout(() => {
       if (activeTab === "activity") {
         void fetchActivityLogs();
       } else if (activeTab === "users") {
         void fetchStaffMembers();
+      } else if (activeTab === "umum") {
+        void fetchUmumStats();
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [activeTab, fetchActivityLogs, fetchStaffMembers]);
+  }, [activeTab, fetchActivityLogs, fetchStaffMembers, fetchUmumStats]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -380,11 +481,13 @@ export function AdminDashboardClient({
         refreshData();
         if (activeTab === "activity") {
           void fetchActivityLogs();
+        } else if (activeTab === "umum") {
+          void fetchUmumStats();
         }
       }
     }, 8000);
     return () => clearInterval(timer);
-  }, [refreshData, activeTab, fetchActivityLogs]);
+  }, [refreshData, activeTab, fetchActivityLogs, fetchUmumStats]);
 
   const filteredQueue = useMemo(
     () => photos.filter((p) => p.status === statusFilter),
@@ -918,6 +1021,11 @@ export function AdminDashboardClient({
       id: "queue",
       label: "Antrean Foto & Twibbon",
       icon: <FileImage className="w-4 h-4" />,
+    },
+    {
+      id: "umum",
+      label: "Pendaftaran Umum",
+      icon: <Sparkles className="w-4 h-4" />,
     },
     {
       id: "history",
@@ -2268,27 +2376,27 @@ export function AdminDashboardClient({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                    <span>Total Kunjungan Web</span>
+                    <span>Kunjungan Landing Page</span>
                     <Users className="w-4 h-4 text-emerald-600" />
                   </div>
-                  <p className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                  <p className="text-2xl font-extrabold text-emerald-800 mt-1 tabular-nums">
                     {totalVisits}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    +1 per pengunjung yang membuka web
+                    Perangkat unik: <span className="font-bold text-slate-600">{uniqueVisitors} IP</span>
                   </p>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                    <span>Perangkat Unik (IP)</span>
-                    <Activity className="w-4 h-4 text-blue-900" />
+                <div className="bg-white border border-amber-200/90 rounded-2xl p-4 shadow-2xs">
+                  <div className="flex items-center justify-between text-xs font-semibold text-amber-800">
+                    <span>Kunjungan Halaman Umum</span>
+                    <Sparkles className="w-4 h-4 text-amber-600" />
                   </div>
-                  <p className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                    {uniqueVisitors}
+                  <p className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">
+                    {umumVisits}
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Berdasarkan IP perangkat pengunjung
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Perangkat unik: <span className="font-bold text-slate-700">{umumUniqueVisitors} IP</span>
                   </p>
                 </div>
 
@@ -2317,7 +2425,8 @@ export function AdminDashboardClient({
                 {(
                   [
                     { key: "ALL", label: "Semua Aktivitas" },
-                    { key: "VISIT", label: "Kunjungan Web" },
+                    { key: "VISIT", label: "Kunjungan Landing Page" },
+                    { key: "UMUM_VISIT", label: "Kunjungan Halaman Umum" },
                     { key: "PHOTO", label: "Foto & Twibbon" },
                     { key: "PRINT", label: "Cetak & Pengambilan" },
                     { key: "AUTH", label: "Login Petugas" },
@@ -2372,14 +2481,19 @@ export function AdminDashboardClient({
                             </td>
                             <td className="py-2.5 px-4 whitespace-nowrap">
                               <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${log.category === "VISIT"
-                                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                                  : log.category === "PRINT"
-                                    ? "bg-blue-50 border-blue-200 text-blue-800"
-                                    : log.category === "AUTH"
-                                      ? "bg-amber-50 border-amber-200 text-amber-800"
-                                      : "bg-slate-100 border-slate-200 text-slate-700"
-                                  }`}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  log.category === "UMUM_VISIT" ||
+                                  (log.category === "VISIT" &&
+                                    log.targetCode === "UMUM")
+                                    ? "bg-orange-50 border-orange-200 text-orange-800"
+                                    : log.category === "VISIT"
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                      : log.category === "PRINT"
+                                        ? "bg-blue-50 border-blue-200 text-blue-800"
+                                        : log.category === "AUTH"
+                                          ? "bg-amber-50 border-amber-200 text-amber-800"
+                                          : "bg-slate-100 border-slate-200 text-slate-700"
+                                }`}
                               >
                                 {log.action}
                               </span>
@@ -2861,6 +2975,311 @@ export function AdminDashboardClient({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB PENDAFTARAN UMUM */}
+          {activeTab === "umum" && (
+            <div className="max-w-4xl mx-auto space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold text-slate-900">
+                    Kontrol Pendaftaran Umum (Khitan Massal)
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                    Buka/tutup pendaftaran kapan saja, atur jumlah peserta terdaftar,
+                    kontak WhatsApp Admin 1 &amp; 2, dan pantau kunjungan halaman umum.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchUmumStats()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh Statistik
+                </button>
+              </div>
+
+              {/* Kartu Ringkasan Real-Time */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs flex flex-col justify-between gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-500">
+                      Status Pendaftaran
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                        umumIsOpen && umumRegisteredCount < umumQuota
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                          : "bg-rose-50 border-rose-200 text-rose-700"
+                      }`}
+                    >
+                      {umumIsOpen && umumRegisteredCount < umumQuota
+                        ? "DIBUKA"
+                        : umumRegisteredCount >= umumQuota
+                          ? "KUOTA PENUH"
+                          : "DITUTUP"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingUmum}
+                    onClick={() =>
+                      void saveUmumPatch(
+                        { umumIsOpen: !umumIsOpen },
+                        !umumIsOpen
+                          ? "Pendaftaran Umum berhasil DIBUKA!"
+                          : "Pendaftaran Umum berhasil DITUTUP!"
+                      )
+                    }
+                    className={`w-full py-2.5 px-3.5 rounded-xl text-xs font-extrabold text-white transition cursor-pointer disabled:opacity-50 ${
+                      umumIsOpen
+                        ? "bg-rose-600 hover:bg-rose-700"
+                        : "bg-emerald-700 hover:bg-emerald-800"
+                    }`}
+                  >
+                    {umumIsOpen
+                      ? "Tutup Pendaftaran Sekarang"
+                      : "Buka Pendaftaran Sekarang"}
+                  </button>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span>Peserta Terdaftar</span>
+                    <span className="font-mono text-emerald-700">
+                      {Math.min(
+                        100,
+                        Math.round(
+                          (umumRegisteredCount / Math.max(1, umumQuota)) * 100
+                        )
+                      )}
+                      %
+                    </span>
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
+                    {umumRegisteredCount}{" "}
+                    <span className="text-sm font-semibold text-slate-400">
+                      / {umumQuota}
+                    </span>
+                  </p>
+                  <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        umumRegisteredCount >= umumQuota
+                          ? "bg-rose-600"
+                          : umumQuota - umumRegisteredCount <= 20
+                            ? "bg-amber-500"
+                            : "bg-emerald-600"
+                      }`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (umumRegisteredCount / Math.max(1, umumQuota)) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Sisa{" "}
+                    <span className="font-extrabold text-slate-800">
+                      {Math.max(0, umumQuota - umumRegisteredCount)}
+                    </span>{" "}
+                    kuota lagi sebelum penuh
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                    <span>Kunjungan Halaman Umum</span>
+                    <Activity className="w-4 h-4 text-emerald-600" />
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
+                    {umumVisits}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Pengunjung unik:{" "}
+                    <span className="font-bold text-slate-800">
+                      {umumUniqueVisitors} perangkat
+                    </span>
+                  </p>
+                  <p className="text-[10px] text-emerald-700 font-semibold">
+                    Otomatis naik tiap ada orang buka halaman umum
+                  </p>
+                </div>
+              </div>
+
+              {/* Panel Kontrol Cepat Jumlah Terdaftar */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Atur Jumlah Peserta Terdaftar Secara Cepat
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Klik tombol cepat langsung tersimpan real-time ke halaman umum.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[-5, -1, 1, 5].map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        disabled={savingUmum}
+                        onClick={() => {
+                          const next = Math.max(
+                            0,
+                            Math.min(umumQuota, umumRegisteredCount + delta)
+                          );
+                          setUmumRegisteredCount(next);
+                          void saveUmumPatch(
+                            { umumRegisteredCount: next },
+                            `Terdaftar diperbarui menjadi ${next} / ${umumQuota} peserta!`
+                          );
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer disabled:opacity-50 ${
+                          delta > 0
+                            ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                            : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {delta > 0 ? `+${delta}` : delta}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveUmumPatch({
+                      umumIsOpen,
+                      umumRegisteredCount,
+                      umumQuota,
+                      umumAdmin1Name,
+                      umumAdmin1Phone,
+                      umumAdmin2Name,
+                      umumAdmin2Phone,
+                      umumClosedMessage,
+                    });
+                  }}
+                  className="space-y-4 pt-3 border-t border-slate-100"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Jumlah Peserta Terdaftar Saat Ini
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        value={umumRegisteredCount}
+                        onChange={(e) =>
+                          setUmumRegisteredCount(
+                            Math.max(0, Number.parseInt(e.target.value || "0", 10) || 0)
+                          )
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Total Kuota Maksimal (Default 150)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={umumQuota}
+                        onChange={(e) =>
+                          setUmumQuota(
+                            Math.max(1, Number.parseInt(e.target.value || "150", 10) || 150)
+                          )
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <p className="text-xs font-extrabold text-slate-800">
+                        Admin Pendaftaran 1 (WhatsApp)
+                      </p>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={umumAdmin1Name}
+                        onChange={(e) => setUmumAdmin1Name(e.target.value)}
+                        placeholder="Contoh: Bu Tia"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                      />
+                      <input
+                        type="tel"
+                        maxLength={15}
+                        value={umumAdmin1Phone}
+                        onChange={(e) =>
+                          setUmumAdmin1Phone(e.target.value.replace(/\D/g, "").slice(0, 15))
+                        }
+                        placeholder="Contoh: 6283111659962"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                      />
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <p className="text-xs font-extrabold text-slate-800">
+                        Admin Pendaftaran 2 (WhatsApp)
+                      </p>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={umumAdmin2Name}
+                        onChange={(e) => setUmumAdmin2Name(e.target.value)}
+                        placeholder="Contoh: Bu Laila"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                      />
+                      <input
+                        type="tel"
+                        maxLength={15}
+                        value={umumAdmin2Phone}
+                        onChange={(e) =>
+                          setUmumAdmin2Phone(e.target.value.replace(/\D/g, "").slice(0, 15))
+                        }
+                        placeholder="Contoh: 6281336946176"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Pesan Saat Pendaftaran Ditutup
+                    </label>
+                    <textarea
+                      rows={2}
+                      maxLength={240}
+                      value={umumClosedMessage}
+                      onChange={(e) => setUmumClosedMessage(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingUmum}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    {savingUmum
+                      ? "Menyimpan..."
+                      : "Simpan Pengaturan Pendaftaran Umum"}
+                  </button>
+                </form>
               </div>
             </div>
           )}

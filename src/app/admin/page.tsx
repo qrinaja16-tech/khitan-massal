@@ -19,33 +19,52 @@ export default async function AdminPage() {
 
   await ensureBootstrapData();
 
-  const [rawSessions, rawPhotos, countsRaw, appSettings] = await Promise.all([
-    prisma.twibbonSession.findMany({
-      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-    }),
-    prisma.photo.findMany({
-      include: {
-        session: {
-          select: {
-            id: true,
-            code: true,
-            name: true,
-            shortLabel: true,
-            timeRange: true,
-            framePreset: true,
-            frameUrl: true,
+  const [rawSessions, rawPhotos, countsRaw, appSettings, umumVisits, umumVisitIps] =
+    await Promise.all([
+      prisma.twibbonSession.findMany({
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      }),
+      prisma.photo.findMany({
+        include: {
+          session: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              shortLabel: true,
+              timeRange: true,
+              framePreset: true,
+              frameUrl: true,
+            },
           },
         },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-    }),
-    prisma.photo.groupBy({
-      by: ["status"],
-      _count: { _all: true },
-    }),
-    getAppSettings(),
-  ]);
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+      prisma.photo.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      getAppSettings(),
+      prisma.activityLog.count({
+        where: {
+          OR: [
+            { category: "UMUM_VISIT" },
+            { category: "VISIT", targetCode: "UMUM" },
+          ],
+        },
+      }),
+      prisma.activityLog.findMany({
+        where: {
+          OR: [
+            { category: "UMUM_VISIT" },
+            { category: "VISIT", targetCode: "UMUM" },
+          ],
+        },
+        select: { ipAddress: true },
+        distinct: ["ipAddress"],
+      }),
+    ]);
 
   const counts: PhotoCounts = {
     MENUNGGU_TWIBBON: 0,
@@ -82,6 +101,18 @@ export default async function AdminPage() {
       initialMedicalWhatsapp={appSettings.medicalWhatsapp}
       initialFreeUntilEnabled={appSettings.freeUntilEnabled}
       initialFreeUntilAt={appSettings.freeUntilAt}
+      initialUmum={{
+        isOpen: appSettings.umumIsOpen,
+        registeredCount: appSettings.umumRegisteredCount,
+        quota: appSettings.umumQuota,
+        admin1Name: appSettings.umumAdmin1Name,
+        admin1Phone: appSettings.umumAdmin1Phone,
+        admin2Name: appSettings.umumAdmin2Name,
+        admin2Phone: appSettings.umumAdmin2Phone,
+        closedMessage: appSettings.umumClosedMessage,
+        visits: umumVisits,
+        uniqueVisitors: umumVisitIps.length,
+      }}
     />
   );
 }

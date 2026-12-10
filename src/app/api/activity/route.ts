@@ -25,20 +25,53 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const category = searchParams.get("category");
 
-    const where =
-      category && category !== "ALL" ? { category } : undefined;
+    const landingVisitWhere = {
+      category: "VISIT",
+      NOT: { targetCode: "UMUM" },
+    };
 
-    const [logs, totalVisits, visitIps, recentAllForChart] = await Promise.all([
+    const umumVisitWhere = {
+      OR: [
+        { category: "UMUM_VISIT" },
+        { category: "VISIT", targetCode: "UMUM" },
+      ],
+    };
+
+    const where =
+      category === "VISIT"
+        ? landingVisitWhere
+        : category === "UMUM_VISIT"
+          ? umumVisitWhere
+          : category && category !== "ALL"
+            ? { category }
+            : undefined;
+
+    const [
+      logs,
+      totalVisits,
+      visitIps,
+      umumVisits,
+      umumVisitIps,
+      recentAllForChart,
+    ] = await Promise.all([
       prisma.activityLog.findMany({
         where,
         orderBy: { createdAt: "desc" },
         take: 150,
       }),
       prisma.activityLog.count({
-        where: { category: "VISIT" },
+        where: landingVisitWhere,
       }),
       prisma.activityLog.findMany({
-        where: { category: "VISIT" },
+        where: landingVisitWhere,
+        select: { ipAddress: true },
+        distinct: ["ipAddress"],
+      }),
+      prisma.activityLog.count({
+        where: umumVisitWhere,
+      }),
+      prisma.activityLog.findMany({
+        where: umumVisitWhere,
         select: { ipAddress: true },
         distinct: ["ipAddress"],
       }),
@@ -47,6 +80,7 @@ export async function GET(request: Request) {
         take: 400,
         select: {
           category: true,
+          targetCode: true,
           createdAt: true,
         },
       }),
@@ -54,13 +88,23 @@ export async function GET(request: Request) {
 
     const buckets = new Map<
       string,
-      { hour: string; visits: number; actions: number }
+      { hour: string; visits: number; umumVisits: number; actions: number }
     >();
 
     for (const item of [...recentAllForChart].reverse()) {
       const hour = getWibHourLabel(item.createdAt);
-      const entry = buckets.get(hour) ?? { hour, visits: 0, actions: 0 };
-      if (item.category === "VISIT") {
+      const entry = buckets.get(hour) ?? {
+        hour,
+        visits: 0,
+        umumVisits: 0,
+        actions: 0,
+      };
+      const isUmumVisit =
+        item.category === "UMUM_VISIT" ||
+        (item.category === "VISIT" && item.targetCode === "UMUM");
+      if (isUmumVisit) {
+        entry.umumVisits += 1;
+      } else if (item.category === "VISIT") {
         entry.visits += 1;
       } else {
         entry.actions += 1;
@@ -74,6 +118,8 @@ export async function GET(request: Request) {
       logs,
       totalVisits,
       uniqueVisitorCount: visitIps.length,
+      umumVisits,
+      umumUniqueVisitorCount: umumVisitIps.length,
       serverWifiIps: getServerWifiIps(),
       hourlyStats,
     });

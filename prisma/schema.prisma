@@ -135,10 +135,18 @@ model PaymentOrder {
 }
 
 model AppSetting {
-  id               String    @id @default("default")
-  photoPrice       Int       @default(10000)
-  medicalWhatsapp  String    @default("6281234567890")
-  freeUntilEnabled Boolean   @default(true)
-  freeUntilAt      DateTime?
-  updatedAt        DateTime  @updatedAt
+  id                  String    @id @default("default")
+  photoPrice          Int       @default(10000)
+  medicalWhatsapp     String    @default("6281234567890")
+  freeUntilEnabled    Boolean   @default(true)
+  freeUntilAt         DateTime?
+  umumIsOpen          Boolean   @default(true)
+  umumRegisteredCount Int       @default(82)
+  umumQuota           Int       @default(150)
+  umumAdmin1Name      String    @default("Bu Tia")
+  umumAdmin1Phone     String    @default("6283111659962")
+  umumAdmin2Name      String    @default("Bu Laila")
+  umumAdmin2Phone     String    @default("6281336946176")
+  umumClosedMessage   String    @default("Mohon maaf, pendaftaran Khitan Massal Gratis saat ini telah ditutup. Terima kasih atas antusiasme Bapak/Ibu.")
+  updatedAt           DateTime  @updatedAt
 }

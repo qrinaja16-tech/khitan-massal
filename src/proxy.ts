@@ -33,6 +33,18 @@ function isPublicApiRequest(request: NextRequest): boolean {
   if (method === "GET" && pathname === "/api/settings") {
     return true;
   }
+  if (
+    (method === "GET" || method === "OPTIONS") &&
+    pathname === "/api/umum"
+  ) {
+    return true;
+  }
+  if (
+    (method === "POST" || method === "OPTIONS") &&
+    pathname === "/api/umum/visit"
+  ) {
+    return true;
+  }
 
   return false;
 }
@@ -63,7 +75,8 @@ export async function proxy(request: NextRequest) {
       /^\/api\/photos\/[^/]+\/twibbon$/.test(pathname) ||
       (pathname.startsWith("/api/photos/") && request.method === "DELETE") ||
       (pathname.startsWith("/api/sessions") && request.method !== "GET") ||
-      (pathname.startsWith("/api/settings") && request.method !== "GET");
+      (pathname.startsWith("/api/settings") && request.method !== "GET") ||
+      (pathname === "/api/umum" && request.method !== "GET");
 
     if (adminOnlyApi && session.role !== "ADMIN") {
       return NextResponse.json(

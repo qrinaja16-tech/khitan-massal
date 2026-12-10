@@ -6,6 +6,7 @@ import { TrendingUp } from "lucide-react";
 export interface HourlyStatPoint {
   hour: string;
   visits: number;
+  umumVisits?: number;
   actions: number;
 }
 
@@ -28,7 +29,7 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
 
   const maxVal = Math.max(
     4,
-    ...data.map((d) => Math.max(d.visits, d.actions))
+    ...data.map((d) => Math.max(d.visits, d.umumVisits ?? 0, d.actions))
   );
   const yTicks = [0, Math.ceil(maxVal / 2), maxVal];
 
@@ -43,6 +44,9 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
 
   const visitsPoints = data
     .map((d, i) => `${getX(i)},${getY(d.visits)}`)
+    .join(" ");
+  const umumPoints = data
+    .map((d, i) => `${getX(i)},${getY(d.umumVisits ?? 0)}`)
     .join(" ");
   const actionsPoints = data
     .map((d, i) => `${getX(i)},${getY(d.actions)}`)
@@ -72,16 +76,19 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
               Statistik Kunjungan &amp; Aktivitas Per Jam (WIB)
             </h3>
             <p className="text-[11px] text-slate-500">
-              Arahkan kursor atau ketuk titik grafik untuk melihat detail per
-              jam.
+              Kunjungan Landing Page &amp; Halaman Umum dipisahkan pada grafik.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-4 text-xs font-bold">
+        <div className="flex flex-wrap items-center gap-3.5 text-xs font-bold">
           <span className="inline-flex items-center gap-1.5 text-emerald-700">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-            Kunjungan Web
+            Landing Page
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-amber-700">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+            Halaman Umum
           </span>
           <span className="inline-flex items-center gap-1.5 text-blue-900">
             <span className="w-2.5 h-2.5 rounded-full bg-blue-900" />
@@ -97,12 +104,15 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
       ) : (
         <div className="relative">
           {activePoint && (
-            <div className="mb-2 inline-flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+            <div className="mb-2 inline-flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
               <span className="font-mono font-bold text-slate-800">
                 Pukul {activePoint.hour} WIB
               </span>
               <span className="font-bold text-emerald-700">
-                {activePoint.visits} Kunjungan
+                {activePoint.visits} Landing Page
+              </span>
+              <span className="font-bold text-amber-700">
+                {activePoint.umumVisits ?? 0} Halaman Umum
               </span>
               <span className="font-bold text-blue-900">
                 {activePoint.actions} Aktivitas
@@ -115,11 +125,11 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
               viewBox={`0 0 ${width} ${height}`}
               className="w-full min-w-[460px] h-52 select-none"
               role="img"
-              aria-label="Diagram garis kunjungan dan aktivitas per jam"
+              aria-label="Diagram garis kunjungan landing page, halaman umum, dan aktivitas per jam"
             >
               <defs>
                 <linearGradient id="visitAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#059669" stopOpacity="0.22" />
+                  <stop offset="0%" stopColor="#059669" stopOpacity="0.2" />
                   <stop offset="100%" stopColor="#059669" stopOpacity="0.0" />
                 </linearGradient>
               </defs>
@@ -151,7 +161,7 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
                 );
               })}
 
-              {/* Area under Visits */}
+              {/* Area under Landing Page Visits */}
               {data.length > 1 && (
                 <path d={visitsAreaPath} fill="url(#visitAreaGrad)" />
               )}
@@ -168,7 +178,19 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
                 />
               )}
 
-              {/* Visits Line (Emerald) */}
+              {/* Umum Visits Line (Amber) */}
+              {data.length > 1 && (
+                <polyline
+                  fill="none"
+                  stroke="#D97706"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={umumPoints}
+                />
+              )}
+
+              {/* Landing Page Visits Line (Emerald) */}
               {data.length > 1 && (
                 <polyline
                   fill="none"
@@ -184,6 +206,7 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
               {data.map((d, i) => {
                 const x = getX(i);
                 const yVisit = getY(d.visits);
+                const yUmum = getY(d.umumVisits ?? 0);
                 const yAction = getY(d.actions);
                 const isHovered = hoverIndex === i;
 
@@ -195,7 +218,6 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
                     onClick={() => setHoverIndex(i)}
                     className="cursor-pointer"
                   >
-                    {/* Invisible wide hover target */}
                     <rect
                       x={x - 18}
                       y={padTop}
@@ -220,6 +242,14 @@ export function ActivityLineChart({ data }: ActivityLineChartProps) {
                       cy={yAction}
                       r={isHovered ? 6 : 4}
                       fill="#1E3A8A"
+                      stroke="#FFFFFF"
+                      strokeWidth="2"
+                    />
+                    <circle
+                      cx={x}
+                      cy={yUmum}
+                      r={isHovered ? 6 : 4}
+                      fill="#D97706"
                       stroke="#FFFFFF"
                       strokeWidth="2"
                     />

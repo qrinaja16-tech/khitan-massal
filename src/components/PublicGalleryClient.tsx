@@ -1029,7 +1029,12 @@ export function PublicGalleryClient({
                   </div>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3.5">
+                <a
+                  href="https://maps.app.goo.gl/9w5aLQwH9CA8tmaY6"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-4 rounded-2xl bg-slate-50/90 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-300 flex items-start gap-3.5 transition-colors group"
+                >
                   <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-emerald-700 flex items-center justify-center shrink-0">
                     <MapPin className="w-5 h-5" />
                   </div>
@@ -1044,8 +1049,11 @@ export function PublicGalleryClient({
                       Jl. SMU depan Perum Mega Sakinah, Ds. Sukodadi, Paiton,
                       Probolinggo
                     </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-700 group-hover:underline mt-1">
+                      Buka Google Maps →
+                    </span>
                   </div>
-                </div>
+                </a>
 
                 <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3.5">
                   <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-emerald-700 flex items-center justify-center shrink-0">
