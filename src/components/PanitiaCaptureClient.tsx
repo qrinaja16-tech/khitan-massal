@@ -22,6 +22,7 @@ import type { PhotoDto, TwibbonSessionDto } from "@/types/photobooth";
 import type { PanitiaJobType } from "@/lib/auth";
 import { formatBytes, formatWibTime } from "@/lib/format";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
+import { PanitiaPwaInstallButton } from "@/components/PanitiaPwaInstallButton";
 
 interface PanitiaCaptureClientProps {
   operatorName: string;
@@ -413,32 +414,35 @@ export function PanitiaCaptureClient({
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
       {/* Mobile Header */}
-      <header className="lg:hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen((v) => !v)}
-          aria-label="Buka menu sidebar"
-          className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
-        >
-          {mobileMenuOpen ? (
-            <X className="w-5 h-5" />
-          ) : (
-            <Menu className="w-5 h-5" />
-          )}
-        </button>
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-slate-900 text-white p-1.5 flex items-center justify-center shadow-xs">
-            <AdvertaLogoMark className="w-full h-full" />
-          </div>
-          <div>
-            <p className="text-sm font-extrabold text-slate-900">
-              Adverta Media Panitia
-            </p>
-            <p className="text-[11px] text-slate-500">
-              {JOB_LABELS[currentJob]}
-            </p>
+      <header className="lg:hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label="Buka menu sidebar"
+            className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
+          >
+            {mobileMenuOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <Menu className="w-5 h-5" />
+            )}
+          </button>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-slate-900 text-white p-1.5 flex items-center justify-center shadow-xs shrink-0">
+              <AdvertaLogoMark className="w-full h-full" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-slate-900 truncate">
+                Adverta Media Panitia
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                {JOB_LABELS[currentJob]}
+              </p>
+            </div>
           </div>
         </div>
+        <PanitiaPwaInstallButton compact />
       </header>
 
       {/* Mobile Backdrop */}
@@ -478,6 +482,8 @@ export function PanitiaCaptureClient({
                 : JOB_LABELS[currentJob]}
             </span>
           </div>
+
+          <PanitiaPwaInstallButton />
 
           <nav className="space-y-1">
             {canCapture && (
