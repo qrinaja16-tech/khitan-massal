@@ -53,11 +53,16 @@ import {
 import {
   canvasToJpgBlob,
   createQrCanvas,
+  DEFAULT_A5_QR_SIZE_PERCENT,
+  DEFAULT_TWIBBON_TRANSFORM,
   loadHtmlImage,
+  MAX_A5_QR_SIZE_PERCENT,
+  MIN_A5_QR_SIZE_PERCENT,
+  OFFICIAL_PRINT_TWIBBON_URL,
+  OFFICIAL_PUBLISH_TWIBBON_URL,
   renderTwibbonCanvas,
-  TWIBBON_PRESETS,
-  type TwibbonPreset,
   type TwibbonTransform,
+  type TwibbonVariant,
 } from "@/lib/twibbon";
 import { buildParticipantQrUrl } from "@/lib/participant-url";
 import { QrCodeCard } from "@/components/QrCodeCard";
@@ -201,37 +206,36 @@ export function AdminDashboardClient({
     return firstWaiting?.id ?? initialPhotos[0]?.id ?? null;
   });
 
-  // Canvas Editor State
-  const [selectedPreset, setSelectedPreset] = useState<string>(
-    initialActiveSession?.framePreset || "gala-navy"
+  // Canvas Editor State (Dual Official Twibbon: Publish Portrait + Print A5)
+  const [previewVariant, setPreviewVariant] =
+    useState<TwibbonVariant>("publish");
+  const [transform, setTransform] = useState<TwibbonTransform>(
+    DEFAULT_TWIBBON_TRANSFORM
   );
-  const [transform, setTransform] = useState<TwibbonTransform>({
-    zoom: 1,
-    offsetX: 0,
-    offsetY: 0,
-    rotationDeg: 0,
-  });
   const [loadedPhotoImg, setLoadedPhotoImg] =
+    useState<HTMLImageElement | null>(null);
+  const [loadedPublishFrameImg, setLoadedPublishFrameImg] =
+    useState<HTMLImageElement | null>(null);
+  const [loadedPrintA5FrameImg, setLoadedPrintA5FrameImg] =
     useState<HTMLImageElement | null>(null);
   const [loadedCustomFrameImg, setLoadedCustomFrameImg] =
     useState<HTMLImageElement | null>(null);
   const [cachedQrCanvas, setCachedQrCanvas] =
     useState<HTMLCanvasElement | null>(null);
-  const [cachedBlueQrCanvas, setCachedBlueQrCanvas] =
-    useState<HTMLCanvasElement | null>(null);
-  const [templates, setTemplates] = useState<TwibbonPreset[]>(TWIBBON_PRESETS);
-  const [showNewTemplateForm, setShowNewTemplateForm] = useState(false);
-  const [newTplName, setNewTplName] = useState("");
-  const [newTplPrimary, setNewTplPrimary] = useState("#0284C7");
-  const [newTplAccent, setNewTplAccent] = useState("#38BDF8");
-  const [newTplText, setNewTplText] = useState("#FFFFFF");
-  const [newTplBlueQr, setNewTplBlueQr] = useState(true);
   const [savingTwibbon, setSavingTwibbon] = useState(false);
+  const [downloadingPrintA5, setDownloadingPrintA5] = useState(false);
   const [uploadingFrame, setUploadingFrame] = useState(false);
   const [useCustomFrame, setUseCustomFrame] = useState<boolean>(
     Boolean(initialActiveSession?.frameUrl)
   );
-  const [includeQrAndInfo, setIncludeQrAndInfo] = useState<boolean>(true);
+  // QR Code KHUSUS untuk Cetak A5 (pojok kiri bawah, bisa tampil/sembunyi & atur ukuran)
+  const [showA5Qr, setShowA5Qr] = useState<boolean>(true);
+  const [a5QrSizePercent, setA5QrSizePercent] = useState<number>(
+    DEFAULT_A5_QR_SIZE_PERCENT
+  );
+  const [batchUpdatingTwibbon, setBatchUpdatingTwibbon] =
+    useState<boolean>(false);
+  const [batchProgress, setBatchProgress] = useState<string>("");
   const [autoPipeline, setAutoPipeline] = useState<boolean>(true);
   const [autoProcessingCode, setAutoProcessingCode] = useState<string | null>(null);
   const autoProcessingIdsRef = useRef<Set<string>>(new Set());
@@ -240,6 +244,24 @@ export function AdminDashboardClient({
     Record<string, { printed: boolean; cut: boolean; packed: boolean }>
   >({});
 
+  // Preload both official PNG twibbons (Publish Portrait & Print A5)
+  useEffect(() => {
+    let active = true;
+    loadHtmlImage(OFFICIAL_PUBLISH_TWIBBON_URL)
+      .then((img) => {
+        if (active) setLoadedPublishFrameImg(img);
+      })
+      .catch(() => {});
+    loadHtmlImage(OFFICIAL_PRINT_TWIBBON_URL)
+      .then((img) => {
+        if (active) setLoadedPrintA5FrameImg(img);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
@@ -247,27 +269,11 @@ export function AdminDashboardClient({
         if (saved) {
           setFinishingByPhotoId(JSON.parse(saved));
         }
-        const savedTpls = localStorage.getItem("lensa26_templates");
-        if (savedTpls) {
-          const parsed = JSON.parse(savedTpls) as TwibbonPreset[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setTemplates(parsed);
-          }
-        }
       } catch {
         // Ignore storage errors
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
-
-  const persistTemplates = useCallback((next: TwibbonPreset[]) => {
-    setTemplates(next);
-    try {
-      localStorage.setItem("lensa26_templates", JSON.stringify(next));
-    } catch {
-      // Ignore
-    }
   }, []);
 
   const updateFinishingForPhoto = useCallback(
@@ -342,7 +348,6 @@ export function AdminDashboardClient({
   const [newSessionName, setNewSessionName] = useState("");
   const [newSessionShort, setNewSessionShort] = useState("");
   const [newSessionTime, setNewSessionTime] = useState("");
-  const [newSessionPreset, setNewSessionPreset] = useState("gala-navy");
   const [newSessionFrameUrl, setNewSessionFrameUrl] = useState("");
   const [creatingSession, setCreatingSession] = useState(false);
 
@@ -512,18 +517,13 @@ export function AdminDashboardClient({
         if (active) setCachedQrCanvas(c);
       })
       .catch(() => {});
-    createQrCanvas(qrTargetUrl, "#0369A1")
-      .then((c) => {
-        if (active) setCachedBlueQrCanvas(c);
-      })
-      .catch(() => {});
 
     return () => {
       active = false;
     };
   }, [selectedPhoto]);
 
-  // Auto-Twibbon & Auto-Publikasi pipeline for incoming MENUNGGU_TWIBBON photos
+  // Auto-Twibbon & Auto-Publikasi pipeline for incoming MENUNGGU_TWIBBON photos (always uses Official Portrait Publish Twibbon)
   useEffect(() => {
     if (!autoPipeline) return;
 
@@ -542,41 +542,25 @@ export function AdminDashboardClient({
       setAutoProcessingCode(target.queueCode);
 
       try {
-        const photoImg = await loadHtmlImage(target.rawUrl);
-        let customImg: HTMLImageElement | null = null;
-        if (target.session.frameUrl) {
-          customImg = await loadHtmlImage(target.session.frameUrl).catch(
-            () => null
-          );
-        }
-
-        const activeTpl =
-          templates.find(
-            (t) => t.id === (selectedPreset || target.session.framePreset)
-          ) ??
-          templates[0] ??
-          TWIBBON_PRESETS[0];
-        const qrColor =
-          activeTpl.qrColor && activeTpl.qrColor !== "#0F172A"
-            ? "#0369A1"
-            : "#0F172A";
-        const personalQrCanvas = await createQrCanvas(
-          buildParticipantQrUrl(target),
-          qrColor
-        );
+        const [photoImg, publishFrameImg] = await Promise.all([
+          loadHtmlImage(target.rawUrl),
+          target.session.frameUrl
+            ? loadHtmlImage(target.session.frameUrl).catch(() =>
+                loadHtmlImage(OFFICIAL_PUBLISH_TWIBBON_URL)
+              )
+            : loadedPublishFrameImg
+            ? Promise.resolve(loadedPublishFrameImg)
+            : loadHtmlImage(OFFICIAL_PUBLISH_TWIBBON_URL),
+        ]);
 
         const offscreen = document.createElement("canvas");
         renderTwibbonCanvas({
           canvas: offscreen,
           photoImg,
-          presetId: activeTpl,
-          customFrameImg: customImg,
-          sessionBadgeText: target.session.code.replace("-", " "),
-          queueCode: target.queueCode,
-          participantName: target.participantName,
-          cachedQrCanvas: personalQrCanvas,
-          includeQrAndInfo: true,
-          transform: { zoom: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 },
+          frameImg: publishFrameImg,
+          variant: "publish",
+          includeQr: false,
+          transform: DEFAULT_TWIBBON_TRANSFORM,
         });
 
         const blob = await canvasToJpgBlob(offscreen, 0.94);
@@ -597,7 +581,7 @@ export function AdminDashboardClient({
         if (res.ok && !cancelled) {
           showToast(
             "success",
-            `Otomatis: #${target.queueCode}.JPG bertwibbon & dipublikasikan!`
+            `Otomatis: #${target.queueCode}.JPG bertwibbon Portrait & dipublikasikan!`
           );
           await refreshData();
         }
@@ -616,7 +600,7 @@ export function AdminDashboardClient({
     return () => {
       cancelled = true;
     };
-  }, [autoPipeline, photos, refreshData, showToast, selectedPreset, templates]);
+  }, [autoPipeline, photos, refreshData, showToast, loadedPublishFrameImg]);
 
   // Reset transform & load raw image when selected photo changes
   useEffect(() => {
@@ -628,12 +612,7 @@ export function AdminDashboardClient({
         return;
       }
 
-      setTransform({ zoom: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 });
-      setSelectedPreset(
-        selectedPhoto.session.framePreset ||
-          activeSession?.framePreset ||
-          "gala-navy"
-      );
+      setTransform(DEFAULT_TWIBBON_TRANSFORM);
 
       loadHtmlImage(selectedPhoto.rawUrl)
         .then((img) => {
@@ -658,6 +637,7 @@ export function AdminDashboardClient({
       if (cancelled) return;
       if (!customUrl) {
         setLoadedCustomFrameImg(null);
+        setUseCustomFrame(false);
         return;
       }
       loadHtmlImage(customUrl)
@@ -682,25 +662,22 @@ export function AdminDashboardClient({
     const canvas = canvasRef.current;
     if (!canvas || !loadedPhotoImg || !selectedPhoto) return;
 
-    const activeTpl =
-      templates.find((t) => t.id === selectedPreset) ??
-      templates[0] ??
-      TWIBBON_PRESETS[0];
-    const useBlueQr = activeTpl.qrColor && activeTpl.qrColor !== "#0F172A";
+    const activeFrameImg =
+      previewVariant === "print"
+        ? loadedPrintA5FrameImg
+        : useCustomFrame && loadedCustomFrameImg
+        ? loadedCustomFrameImg
+        : loadedPublishFrameImg;
 
     const rafId = requestAnimationFrame(() => {
       renderTwibbonCanvas({
         canvas,
         photoImg: loadedPhotoImg,
-        presetId: activeTpl,
-        customFrameImg: useCustomFrame ? loadedCustomFrameImg : null,
-        sessionBadgeText: selectedPhoto.session.code.replace("-", " "),
-        queueCode: selectedPhoto.queueCode,
-        participantName: selectedPhoto.participantName,
-        cachedQrCanvas: useBlueQr
-          ? cachedBlueQrCanvas ?? cachedQrCanvas
-          : cachedQrCanvas,
-        includeQrAndInfo,
+        frameImg: activeFrameImg,
+        variant: previewVariant,
+        cachedQrCanvas,
+        includeQr: previewVariant === "print" && showA5Qr,
+        qrSizePercent: a5QrSizePercent,
         transform,
       });
     });
@@ -708,28 +685,45 @@ export function AdminDashboardClient({
     return () => cancelAnimationFrame(rafId);
   }, [
     loadedPhotoImg,
+    loadedPublishFrameImg,
+    loadedPrintA5FrameImg,
     loadedCustomFrameImg,
     cachedQrCanvas,
-    cachedBlueQrCanvas,
-    templates,
     useCustomFrame,
-    includeQrAndInfo,
-    selectedPreset,
+    showA5Qr,
+    a5QrSizePercent,
+    previewVariant,
     transform,
     selectedPhoto,
   ]);
 
   const handleSaveTwibbon = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas || !selectedPhoto) return;
+    if (!loadedPhotoImg || !selectedPhoto) return;
 
     setSavingTwibbon(true);
     try {
-      const blob = await canvasToJpgBlob(canvas, 0.94);
+      // Publish ALWAYS uses Official Portrait Twibbon (tanpa QR Code)
+      const publishFrameImg =
+        useCustomFrame && loadedCustomFrameImg
+          ? loadedCustomFrameImg
+          : loadedPublishFrameImg ||
+            (await loadHtmlImage(OFFICIAL_PUBLISH_TWIBBON_URL));
+
+      const offscreen = document.createElement("canvas");
+      renderTwibbonCanvas({
+        canvas: offscreen,
+        photoImg: loadedPhotoImg,
+        frameImg: publishFrameImg,
+        variant: "publish",
+        includeQr: false,
+        transform,
+      });
+
+      const blob = await canvasToJpgBlob(offscreen, 0.94);
       const formData = new FormData();
       formData.append(
         "file",
-        new File([blob], `${selectedPhoto.queueCode}-twibbon.jpg`, {
+        new File([blob], `${selectedPhoto.queueCode}-twibbon-portrait.jpg`, {
           type: "image/jpeg",
         })
       );
@@ -741,19 +735,121 @@ export function AdminDashboardClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast("error", data.error || "Gagal menyimpan twibbon JPG.");
+        showToast("error", data.error || "Gagal menyimpan twibbon publish.");
         return;
       }
 
       showToast(
         "success",
-        `Twibbon #${selectedPhoto.queueCode}.JPG disimpan & siap cetak!`
+        `Twibbon Portrait #${selectedPhoto.queueCode}.JPG dipublikasikan ke Galeri!`
       );
       await refreshData();
     } catch {
-      showToast("error", "Terjadi kesalahan saat mengekspor twibbon JPG.");
+      showToast("error", "Terjadi kesalahan saat mengekspor twibbon Portrait.");
     } finally {
       setSavingTwibbon(false);
+    }
+  };
+
+  const handleDownloadPrintA5 = async () => {
+    if (!loadedPhotoImg || !selectedPhoto) return;
+    setDownloadingPrintA5(true);
+    try {
+      const printFrameImg =
+        loadedPrintA5FrameImg ||
+        (await loadHtmlImage(OFFICIAL_PRINT_TWIBBON_URL));
+
+      const offscreen = document.createElement("canvas");
+      renderTwibbonCanvas({
+        canvas: offscreen,
+        photoImg: loadedPhotoImg,
+        frameImg: printFrameImg,
+        variant: "print",
+        cachedQrCanvas,
+        includeQr: showA5Qr,
+        qrSizePercent: a5QrSizePercent,
+        transform,
+      });
+
+      const blob = await canvasToJpgBlob(offscreen, 0.95);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${selectedPhoto.queueCode}-print-A5.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(
+        "success",
+        `File siap cetak A5 (#${selectedPhoto.queueCode}-print-A5.jpg) berhasil diunduh!`
+      );
+    } catch {
+      showToast("error", "Gagal membuat file JPG Print A5.");
+    } finally {
+      setDownloadingPrintA5(false);
+    }
+  };
+
+  const handleBatchReapplyPublishTwibbon = async () => {
+    if (batchUpdatingTwibbon || photos.length === 0) return;
+    if (
+      !confirm(
+        `Terapkan Twibbon Portrait resmi ke seluruh ${photos.length} foto agar tampilan galeri publik seragam?`
+      )
+    ) {
+      return;
+    }
+
+    setBatchUpdatingTwibbon(true);
+    let successCount = 0;
+    try {
+      const publishFrameImg =
+        loadedPublishFrameImg ||
+        (await loadHtmlImage(OFFICIAL_PUBLISH_TWIBBON_URL));
+
+      for (let i = 0; i < photos.length; i += 1) {
+        const target = photos[i];
+        setBatchProgress(`${i + 1}/${photos.length} (#${target.queueCode})`);
+        try {
+          const photoImg = await loadHtmlImage(target.rawUrl);
+          const offscreen = document.createElement("canvas");
+          renderTwibbonCanvas({
+            canvas: offscreen,
+            photoImg,
+            frameImg: publishFrameImg,
+            variant: "publish",
+            includeQr: false,
+            transform: DEFAULT_TWIBBON_TRANSFORM,
+          });
+          const blob = await canvasToJpgBlob(offscreen, 0.94);
+          const formData = new FormData();
+          formData.append(
+            "file",
+            new File([blob], `${target.queueCode}-twibbon-portrait.jpg`, {
+              type: "image/jpeg",
+            })
+          );
+          formData.append("publish", String(target.isPublished));
+
+          const res = await fetch(`/api/photos/${target.id}/twibbon`, {
+            method: "POST",
+            body: formData,
+          });
+          if (res.ok) successCount += 1;
+        } catch {
+          // Continue to next photo
+        }
+      }
+
+      showToast(
+        "success",
+        `${successCount}/${photos.length} foto berhasil diperbarui ke Twibbon Portrait resmi!`
+      );
+      await refreshData();
+    } finally {
+      setBatchUpdatingTwibbon(false);
+      setBatchProgress("");
     }
   };
 
@@ -880,7 +976,10 @@ export function AdminDashboardClient({
       }
       setUseCustomFrame(false);
       setLoadedCustomFrameImg(null);
-      showToast("success", "Frame custom dihapus, kembali ke preset bawaan.");
+      showToast(
+        "success",
+        "Frame custom dihapus, kembali ke Twibbon Resmi Portrait & A5."
+      );
       await refreshData();
     } catch {
       showToast("error", "Koneksi gagal saat menghapus frame custom.");
@@ -917,7 +1016,7 @@ export function AdminDashboardClient({
           name: newSessionName,
           shortLabel: newSessionShort,
           timeRange: newSessionTime,
-          framePreset: newSessionPreset,
+          framePreset: "official-portrait",
           frameUrl: newSessionFrameUrl,
           isActive: false,
         }),
@@ -1393,79 +1492,66 @@ export function AdminDashboardClient({
                       {/* Split Studio: Canvas di kiri, Template & Slider di kanan (0 scroll!) */}
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 flex-1 min-h-0">
                         {/* Canvas Preview */}
-                        <div className="md:col-span-6 bg-slate-100 rounded-2xl p-2.5 flex items-center justify-center border border-slate-200 min-h-[260px] lg:min-h-0 overflow-hidden">
+                        <div className="md:col-span-6 bg-slate-100 rounded-2xl p-2.5 flex flex-col items-center justify-center gap-1.5 border border-slate-200 min-h-[260px] lg:min-h-0 overflow-hidden">
                           <canvas
                             ref={canvasRef}
-                            className="h-full max-h-[380px] xl:max-h-[460px] w-auto max-w-full aspect-[3/4] rounded-xl shadow-md bg-slate-900"
+                            className={`h-full max-h-[370px] xl:max-h-[445px] w-auto max-w-full rounded-xl shadow-md bg-white ${
+                              previewVariant === "print"
+                                ? "aspect-[721/1024]"
+                                : "aspect-[639/1011]"
+                            }`}
                           />
+                          <span className="text-[10px] font-bold text-slate-500">
+                            {previewVariant === "print"
+                              ? "Pratinjau Cetak • Twibbon A5 (148 × 210 mm)"
+                              : "Pratinjau Publish • Twibbon Portrait (Galeri & HP)"}
+                          </span>
                         </div>
 
-                        {/* Right Sub-pane: Frame Preset + Transform Controls */}
+                        {/* Right Sub-pane: Official Dual Twibbon Switcher + Transform Controls */}
                         <div className="md:col-span-6 flex flex-col gap-2.5 overflow-y-auto pr-0.5 min-h-0">
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-1.5">
-                              <p className="text-[11px] font-bold text-slate-700">
-                                Frame Twibbon ({templates.length})
+                              <p className="text-[11px] font-extrabold text-slate-800">
+                                Twibbon Resmi Aktif (2 Mode)
                               </p>
-                              <div className="flex items-center gap-1">
-                                <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold cursor-pointer transition">
-                                  <Upload className="w-3 h-3 text-blue-900" />
-                                  {uploadingFrame ? "..." : "PNG"}
-                                  <input
-                                    type="file"
-                                    accept="image/png"
-                                    disabled={uploadingFrame}
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0];
-                                      if (file) {
-                                        handleUploadCustomFrame(
-                                          selectedPhoto.sessionId,
-                                          file
-                                        );
-                                      }
-                                      e.target.value = "";
-                                    }}
-                                    className="hidden"
-                                  />
-                                </label>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setShowNewTemplateForm((v) => !v)
-                                  }
-                                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[10px] font-bold cursor-pointer transition"
-                                >
-                                  <Plus className="w-3 h-3" />
-                                  Buat
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    persistTemplates(TWIBBON_PRESETS);
-                                    setSelectedPreset("biru-full");
-                                    showToast(
-                                      "success",
-                                      "Template bawaan dipulihkan."
-                                    );
+                              <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer transition">
+                                <Upload className="w-3 h-3 text-blue-900" />
+                                {uploadingFrame ? "..." : "Custom PNG"}
+                                <input
+                                  type="file"
+                                  accept="image/png"
+                                  disabled={uploadingFrame}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) {
+                                      handleUploadCustomFrame(
+                                        selectedPhoto.sessionId,
+                                        file
+                                      );
+                                    }
+                                    e.target.value = "";
                                   }}
-                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold cursor-pointer transition"
-                                >
-                                  Reset
-                                </button>
-                              </div>
+                                  className="hidden"
+                                />
+                              </label>
                             </div>
 
                             {loadedCustomFrameImg && (
                               <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200">
                                 <button
                                   type="button"
-                                  onClick={() => setUseCustomFrame(true)}
-                                  className={`text-left text-[10px] font-bold cursor-pointer truncate ${useCustomFrame
-                                    ? "text-emerald-900 underline"
-                                    : "text-emerald-700"
-                                    }`}
+                                  onClick={() => {
+                                    setPreviewVariant("publish");
+                                    setUseCustomFrame(true);
+                                  }}
+                                  className={`text-left text-[10px] font-bold cursor-pointer truncate ${
+                                    useCustomFrame
+                                      ? "text-emerald-900 underline"
+                                      : "text-emerald-700"
+                                  }`}
                                 >
-                                  ✓ Frame Custom PNG
+                                  ✓ Frame Custom PNG Sesi
                                 </button>
                                 <button
                                   type="button"
@@ -1479,174 +1565,130 @@ export function AdminDashboardClient({
                               </div>
                             )}
 
-                            {showNewTemplateForm && (
-                              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                                <input
-                                  type="text"
-                                  value={newTplName}
-                                  onChange={(e) => setNewTplName(e.target.value)}
-                                  placeholder="Nama template (mis. Biru Langit)"
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                                />
-                                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold text-slate-600">
-                                  <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-1">
-                                    <input
-                                      type="color"
-                                      value={newTplPrimary}
-                                      onChange={(e) =>
-                                        setNewTplPrimary(e.target.value)
-                                      }
-                                      className="w-4 h-4 rounded cursor-pointer"
-                                    />
-                                    Bingkai
-                                  </label>
-                                  <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-1">
-                                    <input
-                                      type="color"
-                                      value={newTplAccent}
-                                      onChange={(e) =>
-                                        setNewTplAccent(e.target.value)
-                                      }
-                                      className="w-4 h-4 rounded cursor-pointer"
-                                    />
-                                    Garis
-                                  </label>
-                                  <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-1.5 py-1">
-                                    <input
-                                      type="color"
-                                      value={newTplText}
-                                      onChange={(e) =>
-                                        setNewTplText(e.target.value)
-                                      }
-                                      className="w-4 h-4 rounded cursor-pointer"
-                                    />
-                                    Teks
-                                  </label>
-                                </div>
-                                <label className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-700 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={newTplBlueQr}
-                                    onChange={(e) =>
-                                      setNewTplBlueQr(e.target.checked)
-                                    }
-                                    className="rounded accent-sky-600"
-                                  />
-                                  QR Biru (aman saat tinta hitam habis)
-                                </label>
-                                <div className="flex justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setShowNewTemplateForm(false)}
-                                    className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-600 cursor-pointer"
-                                  >
-                                    Batal
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const label =
-                                        newTplName.trim() ||
-                                        `Custom ${templates.length + 1}`;
-                                      const created: TwibbonPreset = {
-                                        id: `tpl-${Date.now()}`,
-                                        label,
-                                        primaryColor: newTplPrimary,
-                                        accentColor: newTplAccent,
-                                        textColor: newTplText,
-                                        badgeBg: newTplPrimary,
-                                        badgeText: newTplText,
-                                        qrColor: newTplBlueQr
-                                          ? "#0369A1"
-                                          : "#0F172A",
-                                      };
-                                      persistTemplates([...templates, created]);
-                                      setUseCustomFrame(false);
-                                      setSelectedPreset(created.id);
-                                      setNewTplName("");
-                                      setShowNewTemplateForm(false);
-                                      showToast(
-                                        "success",
-                                        `Template "${label}" dibuat!`
-                                      );
-                                    }}
-                                    className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-bold cursor-pointer"
-                                  >
-                                    Simpan
-                                  </button>
-                                </div>
-                              </div>
-                            )}
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreviewVariant("publish");
+                                  setUseCustomFrame(false);
+                                }}
+                                className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                                  previewVariant === "publish" && !useCustomFrame
+                                    ? "border-emerald-600 bg-emerald-50/80 ring-1 ring-emerald-600/20"
+                                    : "border-slate-200 bg-white hover:bg-slate-50"
+                                }`}
+                              >
+                                <p className="text-[11px] font-extrabold text-slate-900">
+                                  Publish (Portrait)
+                                </p>
+                                <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                  Otomatis untuk Galeri &amp; Unduh HP
+                                </p>
+                              </button>
 
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {templates.map((preset) => {
-                                const active =
-                                  !useCustomFrame && selectedPreset === preset.id;
-                                return (
-                                  <div
-                                    key={preset.id}
-                                    className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-bold transition ${
-                                      active
-                                        ? "border-sky-600 bg-sky-50 text-sky-900"
-                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                    }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setUseCustomFrame(false);
-                                        setSelectedPreset(preset.id);
-                                      }}
-                                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
-                                    >
-                                      <span
-                                        className="w-3 h-3 rounded-full border border-slate-300 shrink-0"
-                                        style={{
-                                          backgroundColor: preset.primaryColor,
-                                        }}
-                                      />
-                                      <span className="truncate">
-                                        {preset.label}
-                                      </span>
-                                    </button>
-                                    {templates.length > 1 && (
-                                      <button
-                                        type="button"
-                                        title="Hapus Template"
-                                        onClick={() => {
-                                          const remaining = templates.filter(
-                                            (t) => t.id !== preset.id
-                                          );
-                                          persistTemplates(remaining);
-                                          if (selectedPreset === preset.id) {
-                                            setSelectedPreset(
-                                              remaining[0]?.id || "biru-full"
-                                            );
-                                          }
-                                          showToast(
-                                            "success",
-                                            `Template "${preset.label}" dihapus.`
-                                          );
-                                        }}
-                                        className="p-0.5 rounded text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
-                                      >
-                                        <X className="w-3 h-3" />
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                              <button
+                                type="button"
+                                onClick={() => setPreviewVariant("print")}
+                                className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                                  previewVariant === "print"
+                                    ? "border-blue-900 bg-blue-50/80 ring-1 ring-blue-900/20"
+                                    : "border-slate-200 bg-white hover:bg-slate-50"
+                                }`}
+                              >
+                                <p className="text-[11px] font-extrabold text-slate-900">
+                                  Print (A5)
+                                </p>
+                                <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                  Otomatis untuk Cetak A5 / 2-up A4
+                                </p>
+                              </button>
                             </div>
 
-                            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={includeQrAndInfo}
-                                onChange={(e) => setIncludeQrAndInfo(e.target.checked)}
-                                className="rounded accent-blue-900"
-                              />
-                              Sertakan QR &amp; Info Acara di Foto
-                            </label>
+                            {/* Kontrol QR Code Khusus Cetak A5 (Pojok Kiri Bawah + Atur Ukuran) */}
+                            <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={showA5Qr}
+                                    onChange={(e) => {
+                                      setShowA5Qr(e.target.checked);
+                                      setPreviewVariant("print");
+                                    }}
+                                    className="rounded accent-blue-900"
+                                  />
+                                  QR Pojok Kiri Bawah (Khusus A5)
+                                </label>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                                    showA5Qr
+                                      ? "bg-blue-900 text-white"
+                                      : "bg-slate-200 text-slate-600"
+                                  }`}
+                                >
+                                  {showA5Qr ? "TAMPIL" : "SEMBUNYI"}
+                                </span>
+                              </div>
+
+                              {showA5Qr ? (
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                                    <span>Ukuran QR di Kertas A5</span>
+                                    <span className="font-mono text-blue-900">
+                                      {a5QrSizePercent}% (~
+                                      {Math.round((148 * a5QrSizePercent) / 100)} mm)
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={MIN_A5_QR_SIZE_PERCENT}
+                                    max={MAX_A5_QR_SIZE_PERCENT}
+                                    step={1}
+                                    value={a5QrSizePercent}
+                                    onChange={(e) => {
+                                      setA5QrSizePercent(Number(e.target.value));
+                                      if (previewVariant !== "print") {
+                                        setPreviewVariant("print");
+                                      }
+                                    }}
+                                    className="w-full accent-blue-900 h-1.5"
+                                  />
+                                  <div className="grid grid-cols-3 gap-1">
+                                    {[
+                                      { label: "Kecil (12%)", val: 12 },
+                                      { label: "Standar (16%)", val: 16 },
+                                      { label: "Besar (22%)", val: 22 },
+                                    ].map((opt) => (
+                                      <button
+                                        key={opt.val}
+                                        type="button"
+                                        onClick={() => {
+                                          setA5QrSizePercent(opt.val);
+                                          setPreviewVariant("print");
+                                        }}
+                                        className={`py-1 rounded-lg border text-[10px] font-bold transition cursor-pointer ${
+                                          a5QrSizePercent === opt.val
+                                            ? "border-blue-900 bg-blue-900 text-white"
+                                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-[10px] text-slate-500">
+                                  QR disembunyikan — cetakan A5 tampil bersih tanpa barcode QR.
+                                </p>
+                              )}
+
+                              {previewVariant === "publish" && (
+                                <p className="text-[10px] text-emerald-800 font-semibold">
+                                  Mode Publish Portrait selalu bersih tanpa QR (QR hanya dicetak di A5).
+                                </p>
+                              )}
+                            </div>
                           </div>
 
                           {/* Transform Controls (Kompak di samping Canvas) */}
@@ -1767,18 +1809,20 @@ export function AdminDashboardClient({
                           ) : (
                             <>
                               <Save className="w-3.5 h-3.5" />
-                              Simpan Twibbon
+                              Publish Portrait
                             </>
                           )}
                         </button>
 
-                        <a
-                          href={`/api/photos/${selectedPhoto.id}/download`}
-                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold transition"
+                        <button
+                          type="button"
+                          onClick={handleDownloadPrintA5}
+                          disabled={downloadingPrintA5 || !loadedPhotoImg}
+                          className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold transition disabled:opacity-50 cursor-pointer"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          Unduh Print
-                        </a>
+                          {downloadingPrintA5 ? "Menyiapkan..." : "Unduh Print A5"}
+                        </button>
 
                         <button
                           type="button"
@@ -1786,7 +1830,7 @@ export function AdminDashboardClient({
                           className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-blue-900 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-extrabold transition cursor-pointer"
                         >
                           <Printer className="w-3.5 h-3.5" />
-                          Cetak A4 / A5
+                          Cetak A5 / A4
                         </button>
 
                         {selectedPhoto.parentWhatsapp && (
@@ -2759,7 +2803,9 @@ export function AdminDashboardClient({
                         </h3>
                         <p className="text-xs text-slate-500">
                           {s.timeRange} •{" "}
-                          {s.frameUrl ? "Frame Custom PNG" : `Preset: ${s.framePreset}`}
+                          {s.frameUrl
+                            ? "Frame Custom PNG"
+                            : "Twibbon Resmi (Publish Portrait + Print A5)"}
                         </p>
                       </div>
 
@@ -2862,21 +2908,8 @@ export function AdminDashboardClient({
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Preset Frame Bawaan
-                    </label>
-                    <select
-                      value={newSessionPreset}
-                      onChange={(e) => setNewSessionPreset(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
-                    >
-                      {TWIBBON_PRESETS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-800 font-semibold">
+                    Frame bawaan otomatis menggunakan 2 Twibbon Resmi: <strong>Portrait</strong> untuk Publish &amp; <strong>A5</strong> untuk Print.
                   </div>
 
                   <div>
@@ -2907,14 +2940,30 @@ export function AdminDashboardClient({
           {/* TAB 3: GALERI PUBLIK */}
           {activeTab === "gallery" && (
             <div className="space-y-4">
-              <div>
-                <h2 className="text-xl font-extrabold text-slate-900">
-                  Kontrol Publikasi Galeri
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                  Tentukan foto JPG mana saja yang tampil di halaman pengunjung
-                  publik.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold text-slate-900">
+                    Kontrol Publikasi Galeri
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                    Tentukan foto JPG mana saja yang tampil di halaman pengunjung
+                    publik (otomatis memakai Twibbon Portrait resmi).
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={batchUpdatingTwibbon || photos.length === 0}
+                  onClick={() => void handleBatchReapplyPublishTwibbon()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${batchUpdatingTwibbon ? "animate-spin" : ""}`}
+                  />
+                  {batchUpdatingTwibbon
+                    ? `Memperbarui ${batchProgress}...`
+                    : `Terapkan Twibbon Portrait ke Semua (${photos.length})`}
+                </button>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -2923,7 +2972,7 @@ export function AdminDashboardClient({
                     key={photo.id}
                     className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs flex flex-col"
                   >
-                    <div className="relative aspect-[3/4] bg-slate-100">
+                    <div className="relative aspect-[639/1011] bg-slate-100">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={photo.twibbonUrl || photo.rawUrl}
@@ -3599,6 +3648,8 @@ export function AdminDashboardClient({
         onClose={() => setPrintModalOpen(false)}
         photos={photos}
         initialPhotoId={selectedPhoto?.id}
+        initialShowQr={showA5Qr}
+        initialQrSizePercent={a5QrSizePercent}
         onMarkPrinted={async (ids) => {
           await Promise.all(
             ids.map((id) =>

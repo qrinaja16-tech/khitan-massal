@@ -54,6 +54,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, ignored: true });
     }
 
+    const grossAmountNum = Number.parseFloat(body.gross_amount);
+    if (
+      !Number.isFinite(grossAmountNum) ||
+      Math.round(grossAmountNum) !== existing.amount
+    ) {
+      return NextResponse.json(
+        { error: "Nominal pembayaran tidak cocok dengan pesanan." },
+        { status: 400 }
+      );
+    }
+
     const nextStatus = mapMidtransStatus(
       body.transaction_status,
       body.fraud_status
@@ -77,6 +88,19 @@ export async function POST(request: NextRequest) {
           role: "SYSTEM",
           targetCode: existing.photo.queueCode,
           detail: `Order ${existing.orderId} LUNAS via webhook (Rp ${existing.amount.toLocaleString("id-ID")})`,
+          request,
+        });
+      } else if (nextStatus === "EXPIRED" || nextStatus === "FAILED") {
+        void recordActivity({
+          action:
+            nextStatus === "EXPIRED"
+              ? "Webhook QRIS Kedaluwarsa"
+              : "Webhook QRIS Dibatalkan",
+          category: "PAYMENT",
+          actor: "Midtrans Webhook",
+          role: "SYSTEM",
+          targetCode: existing.photo.queueCode,
+          detail: `Order ${existing.orderId} berstatus ${body.transaction_status || nextStatus}`,
           request,
         });
       }

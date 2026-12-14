@@ -31,16 +31,15 @@ export function isMidtransProduction(): boolean {
   return key.startsWith("Mid-server-") && !key.startsWith("SB-");
 }
 
+export function getMidtransMerchantId(): string | null {
+  const id = cleanEnv(process.env.MIDTRANS_MERCHANT_ID);
+  return id || null;
+}
+
 function getMidtransApiBase(): string {
   return isMidtransProduction()
     ? "https://api.midtrans.com"
     : "https://api.sandbox.midtrans.com";
-}
-
-function getMidtransSnapBase(): string {
-  return isMidtransProduction()
-    ? "https://app.midtrans.com"
-    : "https://app.sandbox.midtrans.com";
 }
 
 function getMidtransServerKey(): string {
@@ -57,21 +56,21 @@ function getAuthHeader(): string {
 }
 
 export interface MidtransQrisChargeResult {
-  mode: "core" | "snap";
   orderId: string;
   transactionId: string | null;
   grossAmount: number;
-  qrString: string | null;
   qrUrl: string | null;
-  snapToken: string | null;
-  redirectUrl: string | null;
+  qrString: string | null;
   expiryTime: Date | null;
+  expiryTimeRaw: string | null;
+  transactionStatus: string;
 }
 
 interface MidtransChargeResponse {
   status_code?: string;
   status_message?: string;
   transaction_id?: string;
+  transaction_status?: string;
   order_id?: string;
   expiry_time?: string;
   qr_string?: string;
@@ -82,12 +81,6 @@ interface MidtransChargeResponse {
   }>;
 }
 
-interface MidtransSnapResponse {
-  token?: string;
-  redirect_url?: string;
-  error_messages?: string[];
-}
-
 function parseMidtransExpiry(raw?: string): Date | null {
   if (!raw) return null;
   const isoLike = raw.includes("T") ? raw : `${raw.replace(" ", "T")}+07:00`;
@@ -96,10 +89,8 @@ function parseMidtransExpiry(raw?: string): Date | null {
 }
 
 /**
- * Membuat transaksi QRIS Midtrans:
- * 1) Menggunakan Midtrans Snap QRIS (enabled_payments: ["other_qris"]) yang aktif di akun merchant
- *    untuk di-embed langsung di layar via snap.embed().
- * 2) Bila Core API QRIS diaktifkan (MIDTRANS_USE_CORE_API="true"), otomatis memakai Core API /v2/charge.
+ * Membuat transaksi QRIS langsung via Midtrans Core API (/v2/charge).
+ * Hanya berjalan di server menggunakan MIDTRANS_SERVER_KEY.
  */
 export async function createMidtransQrisCharge(params: {
   orderId: string;
@@ -108,36 +99,63 @@ export async function createMidtransQrisCharge(params: {
   itemName: string;
 }): Promise<MidtransQrisChargeResult> {
   const safeName = params.itemName.slice(0, 50);
-  const useCoreFirst =
-    cleanEnv(process.env.MIDTRANS_USE_CORE_API).toLowerCase() === "true";
+  const endpoint = `${getMidtransApiBase()}/v2/charge`;
 
-  if (useCoreFirst) {
-    const coreRes = await fetch(`${getMidtransApiBase()}/v2/charge`, {
+  const attemptPayloads: Array<Record<string, unknown>> = [
+    {
+      payment_type: "qris",
+      transaction_details: {
+        order_id: params.orderId,
+        gross_amount: params.grossAmount,
+      },
+      item_details: [
+        {
+          id: params.photoId.slice(0, 50),
+          price: params.grossAmount,
+          quantity: 1,
+          name: safeName,
+        },
+      ],
+      custom_expiry: {
+        expiry_duration: 15,
+        unit: "minute",
+      },
+    },
+    {
+      payment_type: "qris",
+      qris: { acquirer: "gopay" },
+      transaction_details: {
+        order_id: params.orderId,
+        gross_amount: params.grossAmount,
+      },
+      item_details: [
+        {
+          id: params.photoId.slice(0, 50),
+          price: params.grossAmount,
+          quantity: 1,
+          name: safeName,
+        },
+      ],
+      custom_expiry: {
+        expiry_duration: 15,
+        unit: "minute",
+      },
+    },
+  ];
+
+  let lastHttpStatus = 500;
+  let lastCode = "500";
+  let lastMessage = "";
+
+  for (const payload of attemptPayloads) {
+    const coreRes = await fetch(endpoint, {
       method: "POST",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
         Authorization: getAuthHeader(),
       },
-      body: JSON.stringify({
-        payment_type: "qris",
-        transaction_details: {
-          order_id: params.orderId,
-          gross_amount: params.grossAmount,
-        },
-        item_details: [
-          {
-            id: params.photoId.slice(0, 50),
-            price: params.grossAmount,
-            quantity: 1,
-            name: safeName,
-          },
-        ],
-        custom_expiry: {
-          expiry_duration: 15,
-          unit: "minute",
-        },
-      }),
+      body: JSON.stringify(payload),
       cache: "no-store",
     });
 
@@ -145,89 +163,58 @@ export async function createMidtransQrisCharge(params: {
       .json()
       .catch(() => ({}))) as MidtransChargeResponse;
     const code = String(coreData.status_code || coreRes.status);
+    lastHttpStatus = coreRes.status;
+    lastCode = code;
+    lastMessage = coreData.status_message || "";
+
+    const qrAction =
+      coreData.actions?.find((a) => a.name === "generate-qr-code") ||
+      coreData.actions?.find((a) => a.name === "generate-qr-code-v2");
+
+    const qrUrl = qrAction?.url || null;
+    const qrString = coreData.qr_string || null;
+
     if (
       coreRes.ok &&
       (code === "201" || code === "200") &&
-      (coreData.qr_string || coreData.actions?.length)
+      (qrUrl || qrString)
     ) {
-      const qrAction = coreData.actions?.find(
-        (a) =>
-          a.name === "generate-qr-code" || a.name === "generate-qr-code-v2"
-      );
       return {
-        mode: "core",
         orderId: coreData.order_id || params.orderId,
         transactionId: coreData.transaction_id || null,
         grossAmount: params.grossAmount,
-        qrString: coreData.qr_string || null,
-        qrUrl: qrAction?.url || null,
-        snapToken: null,
-        redirectUrl: null,
+        qrUrl,
+        qrString,
         expiryTime:
           parseMidtransExpiry(coreData.expiry_time) ??
           new Date(Date.now() + 15 * 60 * 1000),
+        expiryTimeRaw: coreData.expiry_time || null,
+        transactionStatus: coreData.transaction_status || "pending",
       };
     }
-  }
 
-  // Midtrans Snap QRIS (di-embed langsung ke dalam modal pada layar)
-  const snapRes = await fetch(
-    `${getMidtransSnapBase()}/snap/v1/transactions`,
-    {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        Authorization: getAuthHeader(),
-      },
-      body: JSON.stringify({
-        transaction_details: {
-          order_id: params.orderId,
-          gross_amount: params.grossAmount,
-        },
-        item_details: [
-          {
-            id: params.photoId.slice(0, 50),
-            price: params.grossAmount,
-            quantity: 1,
-            name: safeName,
-          },
-        ],
-        enabled_payments: ["other_qris"],
-        expiry: {
-          duration: 15,
-          unit: "minutes",
-        },
-      }),
-      cache: "no-store",
+    // Jika bukan 402 (misal 401/400/500), langsung hentikan retry acquirer
+    if (coreRes.status !== 402 && code !== "402") {
+      break;
     }
-  );
-
-  const snapData = (await snapRes
-    .json()
-    .catch(() => ({}))) as MidtransSnapResponse;
-
-  if (snapRes.ok && snapData.token) {
-    return {
-      mode: "snap",
-      orderId: params.orderId,
-      transactionId: null,
-      grossAmount: params.grossAmount,
-      qrString: null,
-      qrUrl: snapData.redirect_url || null,
-      snapToken: snapData.token,
-      redirectUrl: snapData.redirect_url || null,
-      expiryTime: new Date(Date.now() + 15 * 60 * 1000),
-    };
   }
 
-  console.error("[MIDTRANS_SNAP_QRIS_FAILED]", {
+  console.error("[MIDTRANS_CORE_QRIS_FAILED]", {
     orderId: params.orderId,
-    httpStatus: snapRes.status,
+    merchantId: getMidtransMerchantId(),
+    httpStatus: lastHttpStatus,
+    statusCode: lastCode,
+    statusMessage: lastMessage,
     isProd: isMidtransProduction(),
-    errors: snapData.error_messages,
   });
-  throw new Error(`MIDTRANS_HTTP_${snapRes.status}`);
+
+  if (lastHttpStatus === 401 || lastCode === "401") {
+    throw new Error("MIDTRANS_HTTP_401");
+  }
+  if (lastHttpStatus === 402 || lastCode === "402") {
+    throw new Error("MIDTRANS_QRIS_INACTIVE");
+  }
+  throw new Error(`MIDTRANS_HTTP_${lastCode}`);
 }
 
 export type MappedPaymentStatus = "PENDING" | "PAID" | "EXPIRED" | "FAILED";
@@ -272,7 +259,6 @@ export async function getMidtransTransactionStatus(orderId: string): Promise<{
     transaction_id?: string;
   };
 
-  // Snap transaction sebelum user membuka/scan masih 404 di /v2/status -> tetap PENDING
   if (String(data.status_code) === "404") {
     return {
       status: "PENDING",

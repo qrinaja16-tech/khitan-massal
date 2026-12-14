@@ -130,13 +130,13 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(
       {
-        mode: charge.mode,
         orderId: charge.orderId,
+        transactionId: charge.transactionId,
         amount,
-        qrString: charge.qrString,
+        status: "PENDING",
         qrUrl: charge.qrUrl,
-        snapToken: charge.snapToken,
-        redirectUrl: charge.redirectUrl,
+        qrString: charge.qrString,
+        expiryTime: charge.expiryTimeRaw,
         expiresAt: charge.expiryTime?.toISOString() ?? null,
         photoCode: photo.queueCode,
         participantName: photo.participantName,
@@ -148,10 +148,12 @@ export async function POST(request: NextRequest) {
     const code = error instanceof Error ? error.message : "UNKNOWN";
     const msg =
       code === "MIDTRANS_KEY_MISSING"
-        ? "MIDTRANS_SERVER_KEY belum terpasang di Environment Variables Vercel (simpan lalu Redeploy)."
+        ? "MIDTRANS_SERVER_KEY belum terpasang di Environment Variables server."
         : code === "MIDTRANS_HTTP_401"
-          ? "Autentikasi Midtrans ditolak (401). Periksa MIDTRANS_SERVER_KEY & MIDTRANS_IS_PRODUCTION=true di Vercel."
-          : `Gagal membuat kode QRIS Midtrans (${code}). Silakan coba beberapa saat lagi.`;
+          ? "Autentikasi Midtrans ditolak (401). Periksa MIDTRANS_SERVER_KEY & MIDTRANS_IS_PRODUCTION di environment server."
+          : code === "MIDTRANS_QRIS_INACTIVE"
+            ? "Kanal Core API QRIS belum aktif pada akun Midtrans merchant ini (kode 402)."
+            : `Gagal membuat kode QRIS Midtrans (${code}). Silakan coba beberapa saat lagi.`;
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

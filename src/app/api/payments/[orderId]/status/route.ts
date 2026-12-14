@@ -86,7 +86,9 @@ export async function GET(
           return NextResponse.json({
             orderId: updated.orderId,
             status: updated.status,
+            rawStatus: live.rawStatus,
             amount: updated.amount,
+            expiresAt: updated.expiresAt?.toISOString() ?? null,
           });
         }
       } catch (err) {
@@ -111,6 +113,7 @@ export async function GET(
       orderId: order.orderId,
       status: order.status,
       amount: order.amount,
+      expiresAt: order.expiresAt?.toISOString() ?? null,
     });
   } catch (error) {
     console.error("[PAYMENT_STATUS_ERROR]", error);

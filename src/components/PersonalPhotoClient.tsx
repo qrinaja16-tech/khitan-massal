@@ -111,7 +111,8 @@ export function PersonalPhotoClient({
             src={previewUrl}
             alt={`Pratinjau ${participantLabel}`}
             watermarkLabel="Adverta Media"
-            className="aspect-[3/4] w-full rounded-2xl bg-slate-100 border border-slate-200"
+            className="aspect-[639/1011] w-full rounded-2xl bg-slate-100 border border-slate-200"
+            imgClassName="w-full h-full object-contain"
             loading="eager"
             fetchPriority="high"
             obscured={privacyBlur}

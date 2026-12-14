@@ -45,7 +45,6 @@ import {
 } from "@/components/ProtectedImageBox";
 import {
   getSavedPaidToken,
-  preloadMidtransSnap,
   QrisPaymentModal,
 } from "@/components/QrisPaymentModal";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
@@ -202,10 +201,7 @@ export function PublicGalleryClient({
     if (didRecordVisitRef.current) return;
     didRecordVisitRef.current = true;
     void fetch("/api/activity/visit", { method: "POST" });
-    if (photoPrice > 0) {
-      preloadMidtransSnap();
-    }
-  }, [photoPrice]);
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -524,7 +520,7 @@ export function PublicGalleryClient({
                 <div className="grid grid-cols-12 gap-3.5 items-stretch">
                   <div
                     onClick={() => featuredPhoto && setLightboxPhoto(featuredPhoto)}
-                    className={`col-span-7 relative aspect-[3/4] rounded-2xl overflow-hidden ring-2 ring-emerald-700/90 bg-slate-100 shadow-md ${featuredPhoto ? "cursor-pointer group" : ""}`}
+                    className={`col-span-7 relative aspect-[639/1011] rounded-2xl overflow-hidden ring-2 ring-emerald-700/90 bg-slate-100 shadow-md ${featuredPhoto ? "cursor-pointer group" : ""}`}
                   >
                     {featuredPhoto ? (
                       <ProtectedImageBox
@@ -803,7 +799,7 @@ export function PublicGalleryClient({
                     >
                       <div
                         onClick={() => setLightboxPhoto(photo)}
-                        className="relative aspect-[3/4] bg-slate-100 overflow-hidden cursor-pointer"
+                        className="relative aspect-[639/1011] bg-slate-100 overflow-hidden cursor-pointer"
                       >
                         <ProtectedImageBox
                           src={displayUrl}
@@ -1240,7 +1236,7 @@ export function PublicGalleryClient({
                 )}
                 alt={`Pratinjau #${lightboxPhoto.queueCode}`}
                 watermarkLabel="Adverta Media"
-                className="w-full max-h-[65vh] aspect-[3/4]"
+                className="w-full max-h-[65vh] aspect-[639/1011]"
                 imgClassName="w-full h-full object-contain"
                 loading="eager"
                 obscured={privacyBlur}

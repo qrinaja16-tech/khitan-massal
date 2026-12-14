@@ -12,9 +12,19 @@ import {
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import QRCode from "qrcode";
 import type { PhotoDto } from "@/types/photobooth";
-import { canvasToJpgBlob, loadHtmlImage } from "@/lib/twibbon";
+import {
+  canvasToJpgBlob,
+  clampQrSizePercent,
+  createQrCanvas,
+  DEFAULT_A5_QR_SIZE_PERCENT,
+  DEFAULT_TWIBBON_TRANSFORM,
+  loadHtmlImage,
+  MAX_A5_QR_SIZE_PERCENT,
+  MIN_A5_QR_SIZE_PERCENT,
+  OFFICIAL_PRINT_TWIBBON_URL,
+  renderTwibbonCanvas,
+} from "@/lib/twibbon";
 import {
   buildParticipantQrUrl,
   getParticipantSlug,
@@ -34,26 +44,30 @@ interface PrintSheetModalProps {
   onClose: () => void;
   photos: PhotoDto[];
   initialPhotoId?: string | null;
+  initialShowQr?: boolean;
+  initialQrSizePercent?: number;
   onMarkPrinted?: (photoIds: string[]) => Promise<void>;
 }
 
 async function composePrintSheetJpg(options: {
   paperMode: PaperPrintMode;
-  photo1Url: string;
+  photo1RawUrl: string;
   photo1QrUrl?: string;
-  photo2Url?: string;
+  photo2RawUrl?: string;
   photo2QrUrl?: string;
   showCutGuides: boolean;
   showPersonalQr: boolean;
+  qrSizePercent: number;
 }): Promise<Blob> {
   const {
     paperMode,
-    photo1Url,
+    photo1RawUrl,
     photo1QrUrl,
-    photo2Url,
+    photo2RawUrl,
     photo2QrUrl,
     showCutGuides,
     showPersonalQr,
+    qrSizePercent,
   } = options;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -71,48 +85,39 @@ async function composePrintSheetJpg(options: {
   ctx.fillStyle = "#FFFFFF";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  // Always compose printed output with Official A5 Print Twibbon
+  const printFrameImg = await loadHtmlImage(OFFICIAL_PRINT_TWIBBON_URL);
+
   const drawSlot = async (
-    url: string,
+    rawUrl: string,
     qrUrl: string | undefined,
     x: number,
     y: number,
     w: number,
     h: number
   ) => {
-    const img = await loadHtmlImage(url);
-    const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
-    const drawW = img.naturalWidth * scale;
-    const drawH = img.naturalHeight * scale;
+    const rawImg = await loadHtmlImage(rawUrl);
+    const qrCanvas =
+      showPersonalQr && qrUrl ? await createQrCanvas(qrUrl, "#0F172A") : null;
+
+    const a5Canvas = document.createElement("canvas");
+    renderTwibbonCanvas({
+      canvas: a5Canvas,
+      photoImg: rawImg,
+      frameImg: printFrameImg,
+      variant: "print",
+      cachedQrCanvas: qrCanvas,
+      includeQr: Boolean(showPersonalQr && qrCanvas),
+      qrSizePercent: clampQrSizePercent(qrSizePercent),
+      transform: DEFAULT_TWIBBON_TRANSFORM,
+    });
+
+    const scale = Math.min(w / a5Canvas.width, h / a5Canvas.height);
+    const drawW = a5Canvas.width * scale;
+    const drawH = a5Canvas.height * scale;
     const drawX = x + (w - drawW) / 2;
     const drawY = y + (h - drawH) / 2;
-    ctx.drawImage(img, drawX, drawY, drawW, drawH);
-
-    // Gambar QR Code dengan Quiet Zone putih di sudut kanan bawah foto
-    if (showPersonalQr && qrUrl) {
-      const qrDataUrl = await QRCode.toDataURL(qrUrl, {
-        width: 240,
-        margin: 1,
-        errorCorrectionLevel: "M",
-        color: { dark: "#0F172A", light: "#FFFFFF" },
-      });
-      const qrImg = await loadHtmlImage(qrDataUrl);
-      const qrSize = Math.round(Math.min(drawW, drawH) * 0.19);
-      const quietPad = Math.round(qrSize * 0.12);
-      const boxSize = qrSize + quietPad * 2;
-      const boxX = drawX + drawW - boxSize - Math.round(drawW * 0.035);
-      const boxY = drawY + drawH - boxSize - Math.round(drawH * 0.035);
-
-      ctx.save();
-      ctx.fillStyle = "#FFFFFF";
-      ctx.strokeStyle = "#CBD5E1";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(boxX, boxY, boxSize, boxSize, 18);
-      ctx.fill();
-      ctx.stroke();
-      ctx.drawImage(qrImg, boxX + quietPad, boxY + quietPad, qrSize, qrSize);
-      ctx.restore();
-    }
+    ctx.drawImage(a5Canvas, drawX, drawY, drawW, drawH);
 
     if (showCutGuides) {
       ctx.save();
@@ -129,10 +134,10 @@ async function composePrintSheetJpg(options: {
     const gap = 70;
     const slotW = (canvas.width - margin * 2 - gap) / 2;
     const slotH = canvas.height - margin * 2;
-    await drawSlot(photo1Url, photo1QrUrl, margin, margin, slotW, slotH);
-    if (photo2Url) {
+    await drawSlot(photo1RawUrl, photo1QrUrl, margin, margin, slotW, slotH);
+    if (photo2RawUrl) {
       await drawSlot(
-        photo2Url,
+        photo2RawUrl,
         photo2QrUrl,
         margin + slotW + gap,
         margin,
@@ -143,7 +148,7 @@ async function composePrintSheetJpg(options: {
   } else {
     const slotW = canvas.width - margin * 2;
     const slotH = canvas.height - margin * 2;
-    await drawSlot(photo1Url, photo1QrUrl, margin, margin, slotW, slotH);
+    await drawSlot(photo1RawUrl, photo1QrUrl, margin, margin, slotW, slotH);
   }
 
   return canvasToJpgBlob(canvas, 0.95);
@@ -154,11 +159,16 @@ export function PrintSheetModal({
   onClose,
   photos,
   initialPhotoId,
+  initialShowQr = true,
+  initialQrSizePercent = DEFAULT_A5_QR_SIZE_PERCENT,
   onMarkPrinted,
 }: PrintSheetModalProps) {
   const [paperMode, setPaperMode] = useState<PaperPrintMode>("A4_2UP");
   const [showCutGuides, setShowCutGuides] = useState(true);
-  const [showPersonalQr, setShowPersonalQr] = useState(true);
+  const [showPersonalQr, setShowPersonalQr] = useState(initialShowQr);
+  const [qrSizePercent, setQrSizePercent] = useState<number>(
+    clampQrSizePercent(initialQrSizePercent)
+  );
   const [slot1Id, setSlot1Id] = useState<string>("");
   const [slot2Id, setSlot2Id] = useState<string>("");
   const [slotSearch, setSlotSearch] = useState<string>("");
@@ -263,8 +273,17 @@ export function PrintSheetModal({
 
       setSlot1Id(first?.id || "");
       setSlot2Id(second?.id || "");
+      setShowPersonalQr(initialShowQr);
+      setQrSizePercent(clampQrSizePercent(initialQrSizePercent));
     }
-  }, [isOpen, initialPhotoId, printablePhotos, fetchPrinters]);
+  }, [
+    isOpen,
+    initialPhotoId,
+    initialShowQr,
+    initialQrSizePercent,
+    printablePhotos,
+    fetchPrinters,
+  ]);
 
   const filteredSlotPhotos = useMemo(() => {
     const q = slotSearch.trim().toLowerCase();
@@ -347,18 +366,17 @@ export function PrintSheetModal({
     try {
       const blob = await composePrintSheetJpg({
         paperMode,
-        photo1Url: photo1.twibbonUrl || photo1.rawUrl,
+        photo1RawUrl: photo1.rawUrl,
         photo1QrUrl: buildParticipantQrUrl(photo1),
-        photo2Url:
-          paperMode === "A4_2UP" && photo2
-            ? photo2.twibbonUrl || photo2.rawUrl
-            : undefined,
+        photo2RawUrl:
+          paperMode === "A4_2UP" && photo2 ? photo2.rawUrl : undefined,
         photo2QrUrl:
           paperMode === "A4_2UP" && photo2
             ? buildParticipantQrUrl(photo2)
             : undefined,
         showCutGuides,
         showPersonalQr,
+        qrSizePercent,
       });
 
       setPrintStage("sending");
@@ -465,8 +483,8 @@ export function PrintSheetModal({
                 Cetak ke Printer (Baca Printer Terpasang)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pilih printer yang terdeteksi di PC/laptop, lalu pilih ukuran
-                kertas (2 foto dalam 1 A4, atau 1 foto dalam 1 A5).
+                Otomatis merender <strong>Twibbon Resmi A5</strong> ke kertas A5
+                (1 foto) atau A4 Landscape (2 foto A5 berdampingan).
               </p>
             </div>
             <button
@@ -840,32 +858,76 @@ export function PrintSheetModal({
             </div>
           </div>
 
-          {/* Cut Guide & Personal QR Toggles */}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showCutGuides}
-                onChange={(e) => setShowCutGuides(e.target.checked)}
-                className="rounded accent-blue-900"
-              />
-              <Scissors className="w-3.5 h-3.5 text-slate-500" />
-              Tampilkan garis bantu potong (untuk penggaris & cutter)
-            </label>
+          {/* Cut Guide & Personal QR Toggles + QR Size Slider (Khusus A5 Pojok Kiri Bawah) */}
+          <div className="space-y-2.5 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showCutGuides}
+                  onChange={(e) => setShowCutGuides(e.target.checked)}
+                  className="rounded accent-blue-900"
+                />
+                <Scissors className="w-3.5 h-3.5 text-slate-500" />
+                Tampilkan garis bantu potong (penggaris &amp; cutter)
+              </label>
 
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showPersonalQr}
-                onChange={(e) => setShowPersonalQr(e.target.checked)}
-                className="rounded accent-blue-900"
-              />
-              <QrCode className="w-3.5 h-3.5 text-blue-900" />
-              Sertakan QR Code halaman personal peserta (Quiet Zone)
-            </label>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showPersonalQr}
+                  onChange={(e) => setShowPersonalQr(e.target.checked)}
+                  className="rounded accent-blue-900"
+                />
+                <QrCode className="w-3.5 h-3.5 text-blue-900" />
+                Tampilkan QR Code di Pojok Kiri Bawah (Khusus A5)
+              </label>
+            </div>
+
+            {showPersonalQr && (
+              <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <div className="flex-1 space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                    <span>Ukuran QR Code (Pojok Kiri Bawah A5)</span>
+                    <span className="font-mono text-blue-900">
+                      {qrSizePercent}% (~{Math.round((148 * qrSizePercent) / 100)} mm)
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_A5_QR_SIZE_PERCENT}
+                    max={MAX_A5_QR_SIZE_PERCENT}
+                    step={1}
+                    value={qrSizePercent}
+                    onChange={(e) => setQrSizePercent(Number(e.target.value))}
+                    className="w-full accent-blue-900 h-1.5"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {[
+                    { label: "Kecil", val: 12 },
+                    { label: "Standar", val: 16 },
+                    { label: "Besar", val: 22 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => setQrSizePercent(opt.val)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                        qrSizePercent === opt.val
+                          ? "border-blue-900 bg-blue-900 text-white"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Visual Preview of Paper Sheet */}
+          {/* Visual Preview of Paper Sheet (uses Official A5 Print Twibbon) */}
           <div className="bg-slate-100 border border-slate-200 rounded-2xl p-4 flex items-center justify-center">
             {paperMode === "A4_2UP" ? (
               <div className="w-full max-w-xl aspect-[297/210] bg-white shadow-md rounded-lg p-3 grid grid-cols-2 gap-3 border border-slate-200">
@@ -878,22 +940,31 @@ export function PrintSheetModal({
                       }`}
                   >
                     {p ? (
-                      <>
+                      <div className="relative h-full aspect-[721/1024] max-w-full overflow-hidden bg-white">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={p.twibbonUrl || p.rawUrl}
+                          src={p.rawUrl}
                           alt={`Slot ${idx + 1}`}
-                          className="w-full h-full object-contain"
+                          className="w-full h-full object-cover"
+                        />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={OFFICIAL_PRINT_TWIBBON_URL}
+                          alt="Twibbon Resmi A5"
+                          className="absolute inset-0 w-full h-full object-fill pointer-events-none"
                         />
                         {showPersonalQr && (
-                          <div className="absolute bottom-2 right-2 bg-white p-2 rounded-lg shadow-md border border-slate-200">
+                          <div
+                            style={{ width: `${qrSizePercent}%` }}
+                            className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-md shadow-md border border-slate-300 flex items-center justify-center"
+                          >
                             <QRCodeSVG
                               value={buildParticipantQrUrl(p)}
-                              size={52}
                               level="M"
                               bgColor="#FFFFFF"
                               fgColor="#0F172A"
                               includeMargin={false}
+                              className="w-full h-full"
                             />
                           </div>
                         )}
@@ -901,12 +972,12 @@ export function PrintSheetModal({
                           href={`/${getParticipantSlug(p)}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-semibold"
+                          className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-semibold"
                         >
                           <ExternalLink className="w-2.5 h-2.5" />
                           Tes QR
                         </a>
-                      </>
+                      </div>
                     ) : (
                       <span className="text-xs text-slate-400">Kosong</span>
                     )}
@@ -922,22 +993,31 @@ export function PrintSheetModal({
                     }`}
                 >
                   {photo1 ? (
-                    <>
+                    <div className="relative h-full aspect-[721/1024] max-w-full overflow-hidden bg-white">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={photo1.twibbonUrl || photo1.rawUrl}
+                        src={photo1.rawUrl}
                         alt="Slot A5"
-                        className="w-full h-full object-contain"
+                        className="w-full h-full object-cover"
+                      />
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={OFFICIAL_PRINT_TWIBBON_URL}
+                        alt="Twibbon Resmi A5"
+                        className="absolute inset-0 w-full h-full object-fill pointer-events-none"
                       />
                       {showPersonalQr && (
-                        <div className="absolute bottom-2 right-2 bg-white p-2 rounded-lg shadow-md border border-slate-200">
+                        <div
+                          style={{ width: `${qrSizePercent}%` }}
+                          className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-md shadow-md border border-slate-300 flex items-center justify-center"
+                        >
                           <QRCodeSVG
                             value={buildParticipantQrUrl(photo1)}
-                            size={56}
                             level="M"
                             bgColor="#FFFFFF"
                             fgColor="#0F172A"
                             includeMargin={false}
+                            className="w-full h-full"
                           />
                         </div>
                       )}
@@ -945,12 +1025,12 @@ export function PrintSheetModal({
                         href={`/${getParticipantSlug(photo1)}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-semibold"
+                        className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-semibold"
                       >
                         <ExternalLink className="w-2.5 h-2.5" />
                         Tes QR
                       </a>
-                    </>
+                    </div>
                   ) : (
                     <span className="text-xs text-slate-400">Kosong</span>
                   )}
@@ -999,7 +1079,7 @@ export function PrintSheetModal({
         </div>
       </div>
 
-      {/* Actual Printable Area (only visible when printing via browser dialog) */}
+      {/* Actual Printable Area (only visible when printing via browser dialog — always uses Official A5 Twibbon) */}
       <div className="hidden print:flex fixed inset-0 bg-white items-center justify-center z-[9999]">
         {paperMode === "A4_2UP" ? (
           <div className="w-full h-full grid grid-cols-2 gap-4 items-center justify-items-center">
@@ -1010,26 +1090,35 @@ export function PrintSheetModal({
                   }`}
               >
                 {p && (
-                  <>
+                  <div className="relative h-full aspect-[721/1024] max-w-full overflow-hidden bg-white">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={p.twibbonUrl || p.rawUrl}
+                      src={p.rawUrl}
                       alt={`Print Slot ${idx + 1}`}
-                      className="max-w-full max-h-full object-contain"
+                      className="w-full h-full object-cover"
+                    />
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={OFFICIAL_PRINT_TWIBBON_URL}
+                      alt="Twibbon Resmi A5"
+                      className="absolute inset-0 w-full h-full object-fill"
                     />
                     {showPersonalQr && (
-                      <div className="absolute bottom-3 right-3 bg-white p-2 rounded-lg border border-slate-200">
+                      <div
+                        style={{ width: `${qrSizePercent}%` }}
+                        className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-lg border border-slate-300 flex items-center justify-center"
+                      >
                         <QRCodeSVG
                           value={buildParticipantQrUrl(p)}
-                          size={76}
                           level="M"
                           bgColor="#FFFFFF"
                           fgColor="#0F172A"
                           includeMargin={false}
+                          className="w-full h-full"
                         />
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </div>
             ))}
@@ -1040,26 +1129,35 @@ export function PrintSheetModal({
               }`}
           >
             {photo1 && (
-              <>
+              <div className="relative h-full aspect-[721/1024] max-w-full overflow-hidden bg-white">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={photo1.twibbonUrl || photo1.rawUrl}
+                  src={photo1.rawUrl}
                   alt="Print Slot A5"
-                  className="max-w-full max-h-full object-contain"
+                  className="w-full h-full object-cover"
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={OFFICIAL_PRINT_TWIBBON_URL}
+                  alt="Twibbon Resmi A5"
+                  className="absolute inset-0 w-full h-full object-fill"
                 />
                 {showPersonalQr && (
-                  <div className="absolute bottom-4 right-4 bg-white p-2 rounded-lg border border-slate-200">
+                  <div
+                    style={{ width: `${qrSizePercent}%` }}
+                    className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-lg border border-slate-300 flex items-center justify-center"
+                  >
                     <QRCodeSVG
                       value={buildParticipantQrUrl(photo1)}
-                      size={88}
                       level="M"
                       bgColor="#FFFFFF"
                       fgColor="#0F172A"
                       includeMargin={false}
+                      className="w-full h-full"
                     />
                   </div>
                 )}
-              </>
+              </div>
             )}
           </div>
         )}
