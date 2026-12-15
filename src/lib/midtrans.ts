@@ -50,6 +50,12 @@ function getMidtransServerKey(): string {
   return key;
 }
 
+function getWebhookOverrideUrl(): string | null {
+  const base = cleanEnv(process.env.NEXT_PUBLIC_APP_URL).replace(/\/+$/, "");
+  if (!base.startsWith("https://")) return null;
+  return `${base}/api/payments/webhook`;
+}
+
 function getAuthHeader(): string {
   const serverKey = getMidtransServerKey();
   return `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`;
@@ -147,14 +153,20 @@ export async function createMidtransQrisCharge(params: {
   let lastCode = "500";
   let lastMessage = "";
 
+  const webhookOverrideUrl = getWebhookOverrideUrl();
+  const requestHeaders: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    Authorization: getAuthHeader(),
+    ...(webhookOverrideUrl
+      ? { "X-Override-Notification": webhookOverrideUrl }
+      : {}),
+  };
+
   for (const payload of attemptPayloads) {
     const coreRes = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        Authorization: getAuthHeader(),
-      },
+      headers: requestHeaders,
       body: JSON.stringify(payload),
       cache: "no-store",
     });
