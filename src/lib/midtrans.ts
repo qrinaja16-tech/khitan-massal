@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getPublicAppBaseUrl } from "@/lib/participant-url";
 
 function cleanEnv(raw?: string): string {
   if (!raw) return "";
@@ -51,7 +52,7 @@ function getMidtransServerKey(): string {
 }
 
 function getWebhookOverrideUrl(): string | null {
-  const base = cleanEnv(process.env.NEXT_PUBLIC_APP_URL).replace(/\/+$/, "");
+  const base = getPublicAppBaseUrl();
   if (!base.startsWith("https://")) return null;
   return `${base}/api/payments/webhook`;
 }

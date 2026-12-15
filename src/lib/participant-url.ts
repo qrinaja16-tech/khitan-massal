@@ -5,10 +5,14 @@ export function getPublicAppBaseUrl(): string {
   const isEnvLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(
     envUrl
   );
-  return (envUrl && !isEnvLocal ? envUrl : DEFAULT_PUBLIC_APP_URL).replace(
-    /\/+$/,
-    ""
+  // khitan-massal.vercel.app adalah situs pendaftaran umum terpisah;
+  // QR foto peserta & galeri selalu wajib mengarah ke adverta-khitan.vercel.app
+  const isUmumDomain = /^https?:\/\/khitan-massal\.vercel\.app(\/|$)/i.test(
+    envUrl
   );
+  return (
+    envUrl && !isEnvLocal && !isUmumDomain ? envUrl : DEFAULT_PUBLIC_APP_URL
+  ).replace(/\/+$/, "");
 }
 
 export function getParticipantSlug(photo: {

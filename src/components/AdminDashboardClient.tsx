@@ -504,13 +504,13 @@ export function AdminDashboardClient({
     [photos, selectedPhotoId, filteredQueue]
   );
 
-  // Generate QR canvas sesuai halaman personal peserta yang dipilih (khitan-massal.vercel.app/{slug})
+  // Generate QR canvas sesuai halaman personal peserta yang dipilih (adverta-khitan.vercel.app/{slug})
   useEffect(() => {
     if (typeof window === "undefined") return;
     let active = true;
     const qrTargetUrl = selectedPhoto
       ? buildParticipantQrUrl(selectedPhoto)
-      : "https://khitan-massal.vercel.app/";
+      : "https://adverta-khitan.vercel.app/";
 
     createQrCanvas(qrTargetUrl, "#0F172A")
       .then((c) => {
