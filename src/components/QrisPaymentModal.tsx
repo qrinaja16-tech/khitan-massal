@@ -10,18 +10,51 @@ import {
   Copy,
   Download,
   Loader2,
+  Receipt,
   RefreshCw,
   ShieldCheck,
   X,
 } from "lucide-react";
 import { formatRupiah } from "@/lib/format";
+import { downloadDigitalReceiptPng } from "@/lib/receipt-image";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 const PAID_STORAGE_KEY = "lensa26_paid_photo_tokens_v1";
+const PAID_RECEIPT_STORAGE_KEY = "lensa26_paid_receipts_v1";
 const activeOrderCache = new Map<
   string,
   { order: QrisOrderState; expiresAtMs: number }
 >();
+
+interface SavedReceipt {
+  orderId: string;
+  amount: number;
+  paidAt: string;
+}
+
+function getSavedReceipt(photoId: string): SavedReceipt | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(PAID_RECEIPT_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, SavedReceipt>;
+    return map?.[photoId] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function saveReceipt(photoId: string, receipt: SavedReceipt): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(PAID_RECEIPT_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, SavedReceipt>) : {};
+    map[photoId] = receipt;
+    localStorage.setItem(PAID_RECEIPT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function getSavedPaidToken(photoId: string): string | null {
   if (typeof window === "undefined") return null;
@@ -89,14 +122,58 @@ export function QrisPaymentModal({
     "IDLE" | "PENDING" | "PAID" | "EXPIRED" | "FAILED"
   >("IDLE");
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [paidAtIso, setPaidAtIso] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedOrderId, setCopiedOrderId] = useState(false);
+  const [savingReceiptImg, setSavingReceiptImg] = useState(false);
+  const [autoDownloadNotice, setAutoDownloadNotice] = useState(false);
   const [remainingSec, setRemainingSec] = useState<number>(900);
 
   const onPaidSuccessRef = useRef(onPaidSuccess);
+  const autoDownloadedRef = useRef<string | null>(null);
+  const targetPhotoRef = useRef<QrisTargetPhoto | null>(photo);
   useEffect(() => {
     onPaidSuccessRef.current = onPaidSuccess;
   }, [onPaidSuccess]);
+  useEffect(() => {
+    targetPhotoRef.current = photo;
+  }, [photo]);
+
+  const triggerDualAutoDownload = useCallback(
+    (params: {
+      photoUrl: string;
+      orderId: string;
+      queueCode: string;
+      participantName?: string | null;
+      amount: number;
+      paidAtIso: string;
+    }) => {
+      const dedupeKey = `${params.orderId}:${params.queueCode}`;
+      if (autoDownloadedRef.current === dedupeKey) return;
+      autoDownloadedRef.current = dedupeKey;
+      setAutoDownloadNotice(true);
+
+      // 1) Auto-download Foto HD (.JPG)
+      const link = document.createElement("a");
+      link.href = params.photoUrl;
+      link.download = "";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      // 2) Auto-download Struk Digital Resmi (.PNG) setelah jeda singkat agar tidak diblokir browser
+      setTimeout(() => {
+        void downloadDigitalReceiptPng({
+          orderId: params.orderId,
+          queueCode: params.queueCode,
+          participantName: params.participantName,
+          amount: params.amount,
+          paidAtIso: params.paidAtIso,
+        });
+      }, 750);
+    },
+    []
+  );
 
   const createQris = useCallback(
     async (target: QrisTargetPhoto, forceNew = false) => {
@@ -140,6 +217,7 @@ export function QrisPaymentModal({
         }
 
         if (data.free && data.downloadUrl) {
+          const paidAt = new Date().toISOString();
           setOrder({
             orderId: "GRATIS",
             amount: 0,
@@ -147,8 +225,17 @@ export function QrisPaymentModal({
             qrString: null,
             expiresAt: null,
           });
+          setPaidAtIso(paidAt);
           setDownloadUrl(data.downloadUrl);
           setStatus("PAID");
+          triggerDualAutoDownload({
+            photoUrl: data.downloadUrl,
+            orderId: "GRATIS",
+            queueCode: target.queueCode,
+            participantName: target.participantName,
+            amount: 0,
+            paidAtIso: paidAt,
+          });
           return;
         }
 
@@ -186,7 +273,7 @@ export function QrisPaymentModal({
         setLoading(false);
       }
     },
-    [initialPrice]
+    [initialPrice, triggerDualAutoDownload]
   );
 
   // Inisialisasi saat modal dibuka
@@ -196,14 +283,17 @@ export function QrisPaymentModal({
     const timer = setTimeout(() => {
       const existingToken = getSavedPaidToken(photo.id);
       if (existingToken) {
+        const savedReceipt = getSavedReceipt(photo.id);
         setStatus("PAID");
         setOrder({
-          orderId: "LUNAS",
-          amount: initialPrice ?? getPublicPhotoPrice(),
-          qrUrl: null,
+          mode: "core",
+          orderId: savedReceipt?.orderId || "LUNAS",
+          amount: savedReceipt?.amount ?? initialPrice ?? getPublicPhotoPrice(),
           qrString: null,
+          qrUrl: null,
           expiresAt: null,
-        });
+        } as QrisOrderState);
+        setPaidAtIso(savedReceipt?.paidAt || null);
         setDownloadUrl(
           `/api/photos/${photo.id}/download?token=${encodeURIComponent(existingToken)}`
         );
@@ -228,6 +318,15 @@ export function QrisPaymentModal({
 
         if (data.status === "PAID" && data.downloadToken) {
           savePaidToken(photoId, data.downloadToken);
+          const paidAt = data.paidAt || new Date().toISOString();
+          const finalOrderId = data.orderId || orderId;
+          const finalAmount = Number(data.amount ?? 0);
+          saveReceipt(photoId, {
+            orderId: finalOrderId,
+            amount: finalAmount,
+            paidAt,
+          });
+          setPaidAtIso(paidAt);
           const url =
             data.downloadUrl ||
             `/api/photos/${photoId}/download?token=${encodeURIComponent(
@@ -237,12 +336,15 @@ export function QrisPaymentModal({
           setDownloadUrl(url);
           onPaidSuccessRef.current?.(photoId, data.downloadToken);
 
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = "";
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
+          const currentTarget = targetPhotoRef.current;
+          triggerDualAutoDownload({
+            photoUrl: url,
+            orderId: finalOrderId,
+            queueCode: currentTarget?.queueCode || "FOTO",
+            participantName: currentTarget?.participantName,
+            amount: finalAmount,
+            paidAtIso: paidAt,
+          });
         } else if (data.status === "EXPIRED") {
           setStatus("EXPIRED");
         } else if (data.status === "FAILED") {
@@ -255,7 +357,7 @@ export function QrisPaymentModal({
         if (manual) setChecking(false);
       }
     },
-    []
+    [triggerDualAutoDownload]
   );
 
   const activePhotoId = photo?.id ?? null;
@@ -473,23 +575,84 @@ export function QrisPaymentModal({
             </div>
           )}
 
-          {/* State: PAID -> Foto HD Langsung Terbuka */}
+          {/* State: PAID -> Struk Digital Resmi Adverta Media + Unduh HD */}
           {!loading && status === "PAID" && downloadUrl && (
-            <div className="py-4 text-center space-y-4">
-              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Pembayaran Berhasil!
-                </h3>
-                <p className="text-xs text-slate-600">
-                  Foto HD bersih tanpa watermark untuk{" "}
-                  <span className="font-bold">#{photo.queueCode}</span> sudah
-                  terbuka dan siap diunduh.
+            <div className="space-y-4">
+              {/* Kartu Struk Digital Siap Screenshot */}
+              <div className="rounded-2xl border border-emerald-200 bg-gradient-to-b from-emerald-50/80 to-white p-4 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-dashed border-emerald-200">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-slate-950 text-white p-1 flex items-center justify-center shrink-0">
+                      <AdvertaLogoMark className="w-full h-full" />
+                    </div>
+                    <div className="text-left">
+                      <p className="text-[11px] font-extrabold text-slate-900 leading-none">
+                        STRUK DIGITAL LUNAS
+                      </p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        Adverta Media × Al Fatih
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                    <CheckCircle2 className="w-3 h-3" />
+                    LUNAS
+                  </span>
+                </div>
+
+                <dl className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Nomor Order</dt>
+                    <dd className="font-mono font-bold text-slate-900 truncate max-w-[200px]">
+                      {order?.orderId || "LUNAS"}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Item Foto</dt>
+                    <dd className="font-bold text-slate-900 truncate max-w-[200px]">
+                      #{photo.queueCode}
+                      {photo.participantName ? ` • ${photo.participantName}` : ""}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500">Metode</dt>
+                    <dd className="font-semibold text-slate-800">
+                      {displayAmount <= 0 ? "Gratis Hari-H" : "QRIS Midtrans"}
+                    </dd>
+                  </div>
+                  {paidAtIso && (
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-500">Waktu Bayar</dt>
+                      <dd className="font-mono text-[11px] font-semibold text-slate-800">
+                        {new Intl.DateTimeFormat("id-ID", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                          timeZone: "Asia/Jakarta",
+                        }).format(new Date(paidAtIso))}{" "}
+                        WIB
+                      </dd>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-dashed border-slate-200">
+                    <dt className="font-extrabold text-slate-800">Total Dibayar</dt>
+                    <dd className="text-sm font-extrabold text-emerald-800 tabular-nums">
+                      {displayAmount <= 0 ? "Rp 0 (Gratis)" : formatRupiah(displayAmount)}
+                    </dd>
+                  </div>
+                </dl>
+
+                <p className="text-[10px] text-center text-emerald-700 font-semibold pt-1">
+                  {autoDownloadNotice
+                    ? "Otomatis mengunduh 2 file: Foto HD (.JPG) & Struk Digital (.PNG)."
+                    : "Struk digital ini adalah bukti pembayaran resmi Adverta Media."}
                 </p>
               </div>
-              <div className="space-y-2.5">
+
+              <div className="space-y-2.5 text-center">
                 <a
                   href={downloadUrl}
                   className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#047857] hover:bg-[#065F46] text-white text-sm font-extrabold shadow-sm transition"
@@ -497,6 +660,31 @@ export function QrisPaymentModal({
                   <Download className="w-4 h-4" />
                   Unduh Foto HD Asli (.JPG)
                 </a>
+
+                <button
+                  type="button"
+                  disabled={savingReceiptImg}
+                  onClick={async () => {
+                    setSavingReceiptImg(true);
+                    try {
+                      await downloadDigitalReceiptPng({
+                        orderId: order?.orderId || "LUNAS",
+                        queueCode: photo.queueCode,
+                        participantName: photo.participantName,
+                        amount: displayAmount,
+                        paidAtIso: paidAtIso || new Date().toISOString(),
+                      });
+                    } finally {
+                      setSavingReceiptImg(false);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
+                >
+                  <Receipt className="w-4 h-4" />
+                  {savingReceiptImg
+                    ? "Menyiapkan Struk PNG..."
+                    : "Unduh Struk Digital Resmi (.PNG)"}
+                </button>
 
                 <button
                   type="button"
@@ -523,14 +711,10 @@ export function QrisPaymentModal({
                   ) : (
                     <>
                       <Copy className="w-4 h-4" />
-                      Salin Link Unduh Pribadi (Simpan untuk Unduh Ulang)
+                      Salin Link Unduh Pribadi (Unduh Ulang Kapan Saja)
                     </>
                   )}
                 </button>
-                <p className="text-[10px] text-slate-400">
-                  Simpan link pribadi ini jika ingin mengunduh ulang foto HD dari
-                  browser/HP lain tanpa membayar lagi.
-                </p>
               </div>
             </div>
           )}

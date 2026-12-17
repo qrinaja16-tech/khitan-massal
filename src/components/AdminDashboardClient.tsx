@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Activity,
+  Archive,
+  Ban,
   Banknote,
   Camera,
   CheckCircle2,
@@ -13,7 +15,9 @@ import {
   Eye,
   EyeOff,
   FileImage,
+  FileSpreadsheet,
   History,
+  KeyRound,
   Layers,
   LogOut,
   Menu,
@@ -27,11 +31,15 @@ import {
   Ruler,
   Save,
   Scissors,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   Wifi,
   X,
 } from "lucide-react";
@@ -41,7 +49,7 @@ import type {
   PhotoStatusType,
   TwibbonSessionDto,
 } from "@/types/photobooth";
-import { formatBytes, formatRupiah, formatWibTime } from "@/lib/format";
+import { formatBytes, formatRupiah, formatWibDateTimeShort } from "@/lib/format";
 import {
   DEFAULT_FREE_UNTIL_ISO,
   formatWibDateTime,
@@ -65,6 +73,7 @@ import {
   type TwibbonVariant,
 } from "@/lib/twibbon";
 import { buildParticipantQrUrl } from "@/lib/participant-url";
+import { createZipBlob, type ZipInputFile } from "@/lib/zip-store";
 import { QrCodeCard } from "@/components/QrCodeCard";
 import { PrintSheetModal } from "@/components/PrintSheetModal";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
@@ -120,6 +129,75 @@ interface ActivityLogDto {
   createdAt: string;
 }
 
+interface BlockedIpDto {
+  id: string;
+  ipAddress: string;
+  reason: string | null;
+  blockedBy: string | null;
+  createdAt: string;
+}
+
+interface AdminCommentDto {
+  id: string;
+  photoId: string;
+  queueCode: string;
+  participantName: string | null;
+  visitorName: string;
+  content: string;
+  ipAddress: string;
+  deviceInfo: string;
+  createdAt: string;
+}
+
+function playNewPhotoChime() {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(
+        0.001,
+        now + startOffset + duration
+      );
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+
+    playTone(880, 0, 0.16);
+    playTone(1318.5, 0.13, 0.28);
+    setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // Ignore autoplay restriction before user interaction
+  }
+}
+
+function isBlockableIp(ip: string): boolean {
+  const clean = ip.trim().toLowerCase();
+  return (
+    clean.length >= 3 &&
+    clean !== "-" &&
+    clean !== "sistem" &&
+    clean !== "unknown" &&
+    clean !== "n/a"
+  );
+}
+
 interface AdminDashboardClientProps {
   operatorName: string;
   initialPhotos: PhotoDto[];
@@ -130,6 +208,7 @@ interface AdminDashboardClientProps {
   initialMedicalWhatsapp: string;
   initialFreeUntilEnabled: boolean;
   initialFreeUntilAt: string | null;
+  initialCommentDeleteWindowMinutes: number;
   initialUmum: InitialUmumProps;
 }
 
@@ -161,6 +240,7 @@ export function AdminDashboardClient({
   initialMedicalWhatsapp,
   initialFreeUntilEnabled,
   initialFreeUntilAt,
+  initialCommentDeleteWindowMinutes,
   initialUmum,
 }: AdminDashboardClientProps) {
   const router = useRouter();
@@ -189,6 +269,8 @@ export function AdminDashboardClient({
   const [medicalWaInput, setMedicalWaInput] = useState<string>(
     initialMedicalWhatsapp
   );
+  const [commentDeleteMinutesInput, setCommentDeleteMinutesInput] =
+    useState<string>(String(initialCommentDeleteWindowMinutes));
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [photos, setPhotos] = useState<PhotoDto[]>(initialPhotos);
@@ -334,6 +416,24 @@ export function AdminDashboardClient({
   const [activityCategory, setActivityCategory] = useState<string>("ALL");
   const [loadingLogs, setLoadingLogs] = useState(false);
 
+  // Sound Notification, ZIP Export, IP Blocking & Comment Moderation State
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const soundEnabledRef = useRef(true);
+  const prevPhotoCountRef = useRef(initialPhotos.length);
+  const [exportingZip, setExportingZip] = useState(false);
+  const [zipProgress, setZipProgress] = useState("");
+  const [blockedIps, setBlockedIps] = useState<BlockedIpDto[]>([]);
+  const [adminComments, setAdminComments] = useState<AdminCommentDto[]>([]);
+  const [loadingModeration, setLoadingModeration] = useState(false);
+  const [busyIp, setBusyIp] = useState<string | null>(null);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(
+    null
+  );
+  const blockedIpSet = useMemo(
+    () => new Set(blockedIps.map((b) => b.ipAddress)),
+    [blockedIps]
+  );
+
   // Staff / Anggota Management State
   const [staffList, setStaffList] = useState<StaffMemberDto[]>([]);
   const [newMemberName, setNewMemberName] = useState("");
@@ -342,6 +442,10 @@ export function AdminDashboardClient({
   const [newMemberRole, setNewMemberRole] = useState<"PANITIA" | "ADMIN">("PANITIA");
   const [newMemberJob, setNewMemberJob] = useState<"CAPTURE" | "PICKUP" | "ALL" | "NONE">("CAPTURE");
   const [creatingMember, setCreatingMember] = useState(false);
+  const [resetPwMemberId, setResetPwMemberId] = useState<string | null>(null);
+  const [resetPwValue, setResetPwValue] = useState("");
+  const [showResetPw, setShowResetPw] = useState(true);
+  const [savingResetPw, setSavingResetPw] = useState(false);
 
   // New Session Form State
   const [newSessionCode, setNewSessionCode] = useState("");
@@ -356,19 +460,219 @@ export function AdminDashboardClient({
     setTimeout(() => setToast(null), 4000);
   }, []);
 
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      soundEnabledRef.current = next;
+      if (next) {
+        playNewPhotoChime();
+      }
+      return next;
+    });
+  }, []);
+
   const refreshData = useCallback(async () => {
     try {
       const res = await fetch("/api/photos?scope=all", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data.photos)) setPhotos(data.photos);
+      if (Array.isArray(data.photos)) {
+        if (data.photos.length > prevPhotoCountRef.current) {
+          if (soundEnabledRef.current) {
+            playNewPhotoChime();
+          }
+          const diff = data.photos.length - prevPhotoCountRef.current;
+          showToast(
+            "success",
+            `${diff} foto baru masuk dari Panitia Outdoor!`
+          );
+        }
+        prevPhotoCountRef.current = data.photos.length;
+        setPhotos(data.photos);
+      }
       if (Array.isArray(data.sessions)) setSessions(data.sessions);
       if (data.activeSession !== undefined) setActiveSession(data.activeSession);
       if (data.counts) setCounts(data.counts);
     } catch {
       // Ignore transient polling failures
     }
+  }, [showToast]);
+
+  const fetchBlockedIps = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/blocked-ips", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.blockedIps)) {
+        setBlockedIps(data.blockedIps);
+      }
+    } catch {
+      // Ignore
+    }
   }, []);
+
+  const fetchAdminComments = useCallback(async () => {
+    setLoadingModeration(true);
+    try {
+      const res = await fetch("/api/admin/comments", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.comments)) {
+        setAdminComments(data.comments);
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setLoadingModeration(false);
+    }
+  }, []);
+
+  const handleBlockIp = useCallback(
+    async (ipAddress: string, reason = "Spam / penyalahgunaan") => {
+      if (!isBlockableIp(ipAddress)) return;
+      setBusyIp(ipAddress);
+      try {
+        const res = await fetch("/api/admin/blocked-ips", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ipAddress, reason }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast("error", data.error || "Gagal memblokir IP.");
+          return;
+        }
+        showToast("success", `IP ${ipAddress} berhasil diblokir.`);
+        await fetchBlockedIps();
+      } catch {
+        showToast("error", "Koneksi gagal saat memblokir IP.");
+      } finally {
+        setBusyIp(null);
+      }
+    },
+    [fetchBlockedIps, showToast]
+  );
+
+  const handleUnblockIp = useCallback(
+    async (ipAddress: string) => {
+      setBusyIp(ipAddress);
+      try {
+        const res = await fetch(
+          `/api/admin/blocked-ips?ipAddress=${encodeURIComponent(ipAddress)}`,
+          { method: "DELETE" }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast("error", data.error || "Gagal membuka blokir IP.");
+          return;
+        }
+        showToast("success", `Blokir IP ${ipAddress} dibuka.`);
+        await fetchBlockedIps();
+      } catch {
+        showToast("error", "Koneksi gagal saat membuka blokir IP.");
+      } finally {
+        setBusyIp(null);
+      }
+    },
+    [fetchBlockedIps, showToast]
+  );
+
+  const handleModerateDeleteComment = useCallback(
+    async (photoId: string, commentId: string) => {
+      setDeletingCommentId(commentId);
+      try {
+        const res = await fetch(
+          `/api/photos/${encodeURIComponent(photoId)}/social?commentId=${encodeURIComponent(commentId)}`,
+          { method: "DELETE" }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast("error", data.error || "Gagal menghapus komentar.");
+          return;
+        }
+        setAdminComments((prev) => prev.filter((c) => c.id !== commentId));
+        showToast("success", "Komentar berhasil dihapus.");
+      } catch {
+        showToast("error", "Koneksi gagal saat menghapus komentar.");
+      } finally {
+        setDeletingCommentId(null);
+      }
+    },
+    [showToast]
+  );
+
+  const handleDownloadAllZip = useCallback(async () => {
+    if (exportingZip || photos.length === 0) return;
+    setExportingZip(true);
+    setZipProgress(`0/${photos.length}`);
+    try {
+      const zipFiles: ZipInputFile[] = [];
+      const usedNames = new Set<string>();
+      let skipped = 0;
+
+      for (let i = 0; i < photos.length; i += 1) {
+        const p = photos[i];
+        setZipProgress(`${i + 1}/${photos.length}`);
+        const sourceUrl = p.twibbonUrl || p.rawUrl;
+        if (!sourceUrl) {
+          skipped += 1;
+          continue;
+        }
+        try {
+          const res = await fetch(sourceUrl);
+          if (!res.ok) {
+            skipped += 1;
+            continue;
+          }
+          const buf = await res.arrayBuffer();
+          const safeName = (p.participantName || "Peserta")
+            .replace(/[^a-zA-Z0-9_-]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 40);
+          let fileName = `${p.queueCode}-${safeName || "Peserta"}.jpg`;
+          let dup = 2;
+          while (usedNames.has(fileName)) {
+            fileName = `${p.queueCode}-${safeName || "Peserta"}-${dup}.jpg`;
+            dup += 1;
+          }
+          usedNames.add(fileName);
+          zipFiles.push({
+            name: fileName,
+            data: new Uint8Array(buf),
+          });
+        } catch {
+          skipped += 1;
+        }
+      }
+
+      if (zipFiles.length === 0) {
+        showToast("error", "Tidak ada foto yang berhasil diunduh ke ZIP.");
+        return;
+      }
+
+      const blob = createZipBlob(zipFiles);
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = "Dokumentasi-Khitan-Al-Fatih-2026.zip";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+
+      showToast(
+        "success",
+        skipped > 0
+          ? `Backup ZIP selesai (${zipFiles.length} foto, ${skipped} dilewati).`
+          : `Backup ZIP siap! ${zipFiles.length} foto HD berhasil dikemas.`
+      );
+    } catch {
+      showToast("error", "Gagal membuat arsip ZIP foto HD.");
+    } finally {
+      setExportingZip(false);
+      setZipProgress("");
+    }
+  }, [exportingZip, photos, showToast]);
 
   const fetchActivityLogs = useCallback(
     async (categoryOverride?: string) => {
@@ -471,6 +775,8 @@ export function AdminDashboardClient({
     const timer = setTimeout(() => {
       if (activeTab === "activity") {
         void fetchActivityLogs();
+        void fetchBlockedIps();
+        void fetchAdminComments();
       } else if (activeTab === "users") {
         void fetchStaffMembers();
       } else if (activeTab === "umum") {
@@ -478,7 +784,14 @@ export function AdminDashboardClient({
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [activeTab, fetchActivityLogs, fetchStaffMembers, fetchUmumStats]);
+  }, [
+    activeTab,
+    fetchActivityLogs,
+    fetchBlockedIps,
+    fetchAdminComments,
+    fetchStaffMembers,
+    fetchUmumStats,
+  ]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -1093,6 +1406,42 @@ export function AdminDashboardClient({
     }
   };
 
+  const handleResetMemberPassword = async (
+    e: React.FormEvent,
+    userId: string,
+    memberName: string
+  ) => {
+    e.preventDefault();
+    const cleaned = resetPwValue.trim();
+    if (cleaned.length < 6 || cleaned.length > 20) {
+      showToast("error", "Password baru harus 6–20 karakter.");
+      return;
+    }
+    setSavingResetPw(true);
+    try {
+      const res = await fetch(`/api/users/${userId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast("error", data.error || "Gagal mengisi ulang password.");
+        return;
+      }
+      setResetPwMemberId(null);
+      setResetPwValue("");
+      showToast(
+        "success",
+        `Password untuk ${memberName} berhasil diperbarui!`
+      );
+    } catch {
+      showToast("error", "Koneksi gagal saat mengubah password.");
+    } finally {
+      setSavingResetPw(false);
+    }
+  };
+
   const handleDeleteMember = async (userId: string, name: string) => {
     if (!confirm(`Hapus akun anggota "${name}"?`)) return;
     try {
@@ -1176,17 +1525,38 @@ export function AdminDashboardClient({
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-slate-900 text-white p-1.5 flex items-center justify-center shadow-xs">
+          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-slate-900 text-white p-1.5 flex items-center justify-center shadow-xs shrink-0">
               <AdvertaLogoMark className="w-full h-full" />
             </div>
-            <div>
-              <p className="text-sm font-extrabold text-slate-900">
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-slate-900 truncate">
                 Adverta Media Admin
               </p>
               <p className="text-[11px] text-slate-500">26 Des 2026</p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            title={
+              soundEnabled
+                ? "Notifikasi suara foto baru aktif"
+                : "Notifikasi suara foto baru nonaktif"
+            }
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition cursor-pointer shrink-0 ${
+              soundEnabled
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-slate-50 border-slate-200 text-slate-500"
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+            {soundEnabled ? "ON" : "OFF"}
+          </button>
         </header>
 
         {/* Mobile Backdrop */}
@@ -1242,6 +1612,33 @@ export function AdminDashboardClient({
             </nav>
 
             <div className="pt-4 border-t border-slate-100 space-y-1">
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  soundEnabled
+                    ? "bg-emerald-50/80 border-emerald-200 text-emerald-900 hover:bg-emerald-100/70"
+                    : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  {soundEnabled ? (
+                    <Volume2 className="w-4 h-4 text-emerald-700" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-slate-400" />
+                  )}
+                  Suara Foto Baru
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
+                    soundEnabled
+                      ? "bg-emerald-700 text-white"
+                      : "bg-slate-200 text-slate-600"
+                  }`}
+                >
+                  {soundEnabled ? "ON" : "OFF"}
+                </span>
+              </button>
               <Link
                 href="/panitia"
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition"
@@ -1435,7 +1832,7 @@ export function AdminDashboardClient({
                                     : ""}
                                 </span>
                                 <span className="text-[10px] text-slate-400 shrink-0">
-                                  {formatWibTime(item.capturedAt)}
+                                  {formatWibDateTimeShort(item.capturedAt)}
                                 </span>
                               </div>
                               <div className="mt-1 flex items-center gap-1.5 flex-wrap">
@@ -2237,9 +2634,30 @@ export function AdminDashboardClient({
                     Cetak → Publikasi.
                   </p>
                 </div>
-                <span className="px-3 py-1 rounded-full bg-white border border-slate-200 text-xs font-bold text-slate-700 self-start">
-                  Total {photos.length} file
-                </span>
+                <div className="flex flex-wrap items-center gap-2 self-start">
+                  <span className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700">
+                    Total {photos.length} file
+                  </span>
+                  <a
+                    href="/api/admin/export-report"
+                    download
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs transition"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Export Laporan Excel
+                  </a>
+                  <button
+                    type="button"
+                    disabled={exportingZip || photos.length === 0}
+                    onClick={() => void handleDownloadAllZip()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow-2xs transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    {exportingZip
+                      ? `Mengemas ZIP (${zipProgress})...`
+                      : "Backup ZIP Foto HD"}
+                  </button>
+                </div>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
@@ -2288,8 +2706,8 @@ export function AdminDashboardClient({
                               </div>
                             </td>
                             <td className="py-3 px-4">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
-                                ✓ {formatWibTime(p.capturedAt)}
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px] whitespace-nowrap">
+                                ✓ {formatWibDateTimeShort(p.capturedAt)}
                               </span>
                               <p className="text-[10px] text-slate-400 mt-0.5">
                                 {p.capturedBy || "Panitia"}
@@ -2300,7 +2718,7 @@ export function AdminDashboardClient({
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
                                   ✓{" "}
                                   {p.twibbonAppliedAt
-                                    ? formatWibTime(p.twibbonAppliedAt)
+                                    ? formatWibDateTimeShort(p.twibbonAppliedAt)
                                     : "Selesai"}
                                 </span>
                               ) : (
@@ -2314,7 +2732,7 @@ export function AdminDashboardClient({
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
                                   ✓{" "}
                                   {p.printedAt
-                                    ? formatWibTime(p.printedAt)
+                                    ? formatWibDateTimeShort(p.printedAt)
                                     : "Dicetak"}
                                 </span>
                               ) : p.status === "SIAP_CETAK" ? (
@@ -2352,7 +2770,7 @@ export function AdminDashboardClient({
                                   }`}
                               >
                                 {p.isPickedUp
-                                  ? `✓ Diambil${p.pickedUpAt ? ` (${formatWibTime(p.pickedUpAt)})` : ""}`
+                                  ? `✓ Diambil${p.pickedUpAt ? ` (${formatWibDateTimeShort(p.pickedUpAt)})` : ""}`
                                   : "Belum Diambil"}
                               </button>
                             </td>
@@ -2405,12 +2823,16 @@ export function AdminDashboardClient({
                 </div>
                 <button
                   type="button"
-                  onClick={() => fetchActivityLogs()}
-                  disabled={loadingLogs}
+                  onClick={() => {
+                    void fetchActivityLogs();
+                    void fetchBlockedIps();
+                    void fetchAdminComments();
+                  }}
+                  disabled={loadingLogs || loadingModeration}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 self-start cursor-pointer"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${loadingLogs ? "animate-spin" : ""}`}
+                    className={`w-3.5 h-3.5 ${loadingLogs || loadingModeration ? "animate-spin" : ""}`}
                   />
                   Refresh Log
                 </button>
@@ -2465,11 +2887,169 @@ export function AdminDashboardClient({
               {/* Line Chart Statistics */}
             <ActivityLineChart data={hourlyStats} />
 
+              {/* Panel IP Terblokir (1-Klik Buka Blokir) */}
+              {blockedIps.length > 0 && (
+                <div className="bg-rose-50/80 border border-rose-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                      <h3 className="text-xs font-extrabold text-rose-900">
+                        IP Terblokir ({blockedIps.length})
+                      </h3>
+                    </div>
+                    <span className="text-[11px] text-rose-700">
+                      Perangkat dengan IP ini tidak bisa memberi like atau komentar
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {blockedIps.map((b) => (
+                      <div
+                        key={b.id}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs shadow-2xs"
+                      >
+                        <span className="font-mono font-bold text-rose-900">
+                          {b.ipAddress}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busyIp === b.ipAddress}
+                          onClick={() => void handleUnblockIp(b.ipAddress)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-800 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <ShieldCheck className="w-3 h-3" />
+                          Buka Blokir
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Panel Moderasi Komentar Khusus */}
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+                <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+                  <div className="flex items-center gap-2">
+                    <MessageCircle className="w-4 h-4 text-blue-900" />
+                    <div>
+                      <h3 className="text-xs font-extrabold text-slate-900">
+                        Moderasi Komentar Publik ({adminComments.length})
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Pantau seluruh komentar terbaru dari semua foto — hapus komentar atau blokir IP spam dengan 1 klik.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void fetchAdminComments()}
+                    disabled={loadingModeration}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${loadingModeration ? "animate-spin" : ""}`}
+                    />
+                    Muat Ulang
+                  </button>
+                </div>
+
+                {adminComments.length === 0 ? (
+                  <p className="py-6 px-4 text-center text-xs text-slate-400">
+                    Belum ada komentar pengunjung yang masuk.
+                  </p>
+                ) : (
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {adminComments.map((c) => {
+                      const isBlocked = blockedIpSet.has(c.ipAddress);
+                      return (
+                        <div
+                          key={c.id}
+                          className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="font-extrabold text-slate-900">
+                                {c.visitorName}
+                              </span>
+                              <span className="text-slate-400">di</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-blue-50 border border-blue-100 font-mono font-bold text-blue-900 text-[10px]">
+                                #{c.queueCode}
+                                {c.participantName
+                                  ? ` • ${c.participantName}`
+                                  : ""}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-500">
+                                IP: {c.ipAddress}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                • {formatWibDateTimeShort(c.createdAt)} WIB
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-700 break-words">
+                              {c.content}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isBlockableIp(c.ipAddress) &&
+                              (isBlocked ? (
+                                <button
+                                  type="button"
+                                  disabled={busyIp === c.ipAddress}
+                                  onClick={() =>
+                                    void handleUnblockIp(c.ipAddress)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-bold text-emerald-800 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  Buka IP
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyIp === c.ipAddress}
+                                  onClick={() =>
+                                    void handleBlockIp(
+                                      c.ipAddress,
+                                      `Komentar di #${c.queueCode}`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-900 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                  Blokir IP
+                                </button>
+                              ))}
+
+                            <button
+                              type="button"
+                              disabled={deletingCommentId === c.id}
+                              onClick={() =>
+                                void handleModerateDeleteComment(
+                                  c.photoId,
+                                  c.id
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-bold text-rose-700 transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              {deletingCommentId === c.id
+                                ? "Menghapus..."
+                                : "Hapus"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
             {/* Category Filter Pills */}
               <div className="flex flex-wrap gap-2">
                 {(
                   [
                     { key: "ALL", label: "Semua Aktivitas" },
+                    { key: "SOCIAL", label: "Like, Komen & Share" },
                     { key: "VISIT", label: "Kunjungan Landing Page" },
                     { key: "UMUM_VISIT", label: "Kunjungan Halaman Umum" },
                     { key: "PHOTO", label: "Foto & Twibbon" },
@@ -2522,7 +3102,7 @@ export function AdminDashboardClient({
                         activityLogs.map((log) => (
                           <tr key={log.id} className="hover:bg-slate-50/70">
                             <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                              {formatWibTime(log.createdAt)} WIB
+                              {formatWibDateTimeShort(log.createdAt)} WIB
                             </td>
                             <td className="py-2.5 px-4 whitespace-nowrap">
                               <span
@@ -2533,7 +3113,9 @@ export function AdminDashboardClient({
                                     ? "bg-orange-50 border-orange-200 text-orange-800"
                                     : log.category === "VISIT"
                                       ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                                      : log.category === "PRINT"
+                                      : log.category === "SOCIAL"
+                                        ? "bg-rose-50 border-rose-200 text-rose-800"
+                                        : log.category === "PRINT"
                                         ? "bg-blue-50 border-blue-200 text-blue-800"
                                         : log.category === "AUTH"
                                           ? "bg-amber-50 border-amber-200 text-amber-800"
@@ -2555,7 +3137,37 @@ export function AdminDashboardClient({
                               {log.detail}
                             </td>
                             <td className="py-2.5 px-4 font-mono text-[11px] font-semibold text-blue-900 whitespace-nowrap">
-                              {log.ipAddress}
+                              <div className="flex items-center gap-2">
+                                <span>{log.ipAddress}</span>
+                                {isBlockableIp(log.ipAddress) &&
+                                  (blockedIpSet.has(log.ipAddress) ? (
+                                    <button
+                                      type="button"
+                                      disabled={busyIp === log.ipAddress}
+                                      onClick={() =>
+                                        void handleUnblockIp(log.ipAddress)
+                                      }
+                                      className="font-sans inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
+                                    >
+                                      Buka
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busyIp === log.ipAddress}
+                                      onClick={() =>
+                                        void handleBlockIp(
+                                          log.ipAddress,
+                                          `Log: ${log.action}`
+                                        )
+                                      }
+                                      className="font-sans inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10px] font-bold text-rose-700 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Ban className="w-2.5 h-2.5" />
+                                      Blokir
+                                    </button>
+                                  ))}
+                              </div>
                             </td>
                             <td className="py-2.5 px-4 text-[11px] text-slate-500 whitespace-nowrap">
                               {log.deviceInfo}
@@ -2587,64 +3199,169 @@ export function AdminDashboardClient({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 {/* Daftar Anggota */}
                 <div className="lg:col-span-7 space-y-3">
-                  {staffList.map((member) => (
-                    <div
-                      key={member.id}
-                      className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-extrabold text-slate-900 truncate">
-                            {member.name}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${member.role === "ADMIN"
-                              ? "bg-blue-50 border-blue-200 text-blue-900"
-                              : "bg-emerald-50 border-emerald-200 text-emerald-800"
-                              }`}
-                          >
-                            {member.role}
-                          </span>
-                        </div>
-                        <p className="font-mono text-xs text-slate-500 mt-0.5">
-                          Login: {member.phone || member.username}
-                        </p>
-                      </div>
+                  {staffList.map((member) => {
+                    const isResettingThis = resetPwMemberId === member.id;
+                    return (
+                      <div
+                        key={member.id}
+                        className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-extrabold text-slate-900 truncate">
+                                {member.name}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${member.role === "ADMIN"
+                                  ? "bg-blue-50 border-blue-200 text-blue-900"
+                                  : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                  }`}
+                              >
+                                {member.role}
+                              </span>
+                            </div>
+                            <p className="font-mono text-xs text-slate-500 mt-0.5">
+                              Login: {member.phone || member.username}
+                            </p>
+                          </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {member.role === "PANITIA" && (
-                          <select
-                            value={member.panitiaJob}
-                            onChange={(e) =>
-                              handleUpdateMemberJob(
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {member.role === "PANITIA" && (
+                              <select
+                                value={member.panitiaJob}
+                                onChange={(e) =>
+                                  handleUpdateMemberJob(
+                                    member.id,
+                                    e.target.value as "CAPTURE" | "PICKUP" | "ALL" | "NONE"
+                                  )
+                                }
+                                className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800"
+                              >
+                                <option value="CAPTURE">Tugas: Foto Outdoor</option>
+                                <option value="PICKUP">
+                                  Tugas: Pengambilan Foto
+                                </option>
+                                <option value="ALL">Tugas: Semua (Foto &amp; Ambil)</option>
+                                <option value="NONE">Tanpa Tugas (Nonaktif)</option>
+                              </select>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isResettingThis) {
+                                  setResetPwMemberId(null);
+                                  setResetPwValue("");
+                                } else {
+                                  setResetPwMemberId(member.id);
+                                  setResetPwValue("");
+                                  setShowResetPw(true);
+                                }
+                              }}
+                              title="Isi Ulang Password"
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                                isResettingThis
+                                  ? "bg-blue-900 border-blue-900 text-white"
+                                  : "bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100"
+                              }`}
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              Isi Ulang PW
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteMember(member.id, member.name)
+                              }
+                              title="Hapus Anggota"
+                              className="p-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isResettingThis && (
+                          <form
+                            onSubmit={(e) =>
+                              void handleResetMemberPassword(
+                                e,
                                 member.id,
-                                e.target.value as "CAPTURE" | "PICKUP" | "ALL" | "NONE"
+                                member.name
                               )
                             }
-                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800"
+                            className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                           >
-                            <option value="CAPTURE">Tugas: Foto Outdoor</option>
-                            <option value="PICKUP">
-                              Tugas: Pengambilan Foto
-                            </option>
-                            <option value="ALL">Tugas: Semua (Foto &amp; Ambil)</option>
-                            <option value="NONE">Tanpa Tugas (Nonaktif)</option>
-                          </select>
+                            <div className="relative flex-1">
+                              <input
+                                type={showResetPw ? "text" : "password"}
+                                required
+                                minLength={6}
+                                maxLength={20}
+                                value={resetPwValue}
+                                onChange={(e) =>
+                                  setResetPwValue(
+                                    e.target.value
+                                      .replace(/[<>]/g, "")
+                                      .slice(0, 20)
+                                  )
+                                }
+                                placeholder="Masukkan password baru (6–20 karakter)..."
+                                className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-blue-900 focus:outline-none text-xs font-semibold text-slate-900"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowResetPw((v) => !v)}
+                                aria-label="Tampilkan atau sembunyikan password"
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                              >
+                                {showResetPw ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const num = Math.floor(
+                                    1000 + Math.random() * 9000
+                                  );
+                                  setResetPwValue(`alfatih${num}`);
+                                  setShowResetPw(true);
+                                }}
+                                className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                              >
+                                Acak
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={savingResetPw}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                              >
+                                <Save className="w-3.5 h-3.5" />
+                                {savingResetPw ? "Menyimpan..." : "Simpan PW"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetPwMemberId(null);
+                                  setResetPwValue("");
+                                }}
+                                className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </form>
                         )}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleDeleteMember(member.id, member.name)
-                          }
-                          title="Hapus Anggota"
-                          className="p-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Form Tambah Anggota */}
@@ -2951,19 +3668,40 @@ export function AdminDashboardClient({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={batchUpdatingTwibbon || photos.length === 0}
-                  onClick={() => void handleBatchReapplyPublishTwibbon()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${batchUpdatingTwibbon ? "animate-spin" : ""}`}
-                  />
-                  {batchUpdatingTwibbon
-                    ? `Memperbarui ${batchProgress}...`
-                    : `Terapkan Twibbon Portrait ke Semua (${photos.length})`}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="/api/admin/export-report"
+                    download
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs transition"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                    Export Excel
+                  </a>
+                  <button
+                    type="button"
+                    disabled={exportingZip || photos.length === 0}
+                    onClick={() => void handleDownloadAllZip()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    {exportingZip
+                      ? `ZIP (${zipProgress})...`
+                      : "Backup ZIP HD"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={batchUpdatingTwibbon || photos.length === 0}
+                    onClick={() => void handleBatchReapplyPublishTwibbon()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${batchUpdatingTwibbon ? "animate-spin" : ""}`}
+                    />
+                    {batchUpdatingTwibbon
+                      ? `Memperbarui ${batchProgress}...`
+                      : `Terapkan Twibbon Portrait ke Semua (${photos.length})`}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -2995,7 +3733,7 @@ export function AdminDashboardClient({
                           #{photo.queueCode}
                         </span>
                         <span className="text-[11px] text-slate-400">
-                          {formatWibTime(photo.capturedAt)}
+                          {formatWibDateTimeShort(photo.capturedAt)}
                         </span>
                       </div>
 
@@ -3519,6 +4257,10 @@ export function AdminDashboardClient({
                         setSavingSettings(false);
                         return;
                       }
+                      const parsedDeleteMins = Number.parseInt(
+                        commentDeleteMinutesInput.replace(/\D/g, "") || "0",
+                        10
+                      );
                       const res = await fetch("/api/settings", {
                         method: "PATCH",
                         headers: { "Content-Type": "application/json" },
@@ -3527,6 +4269,10 @@ export function AdminDashboardClient({
                           freeUntilEnabled: freeUntilEnabledInput,
                           freeUntilAt: freeUntilIso,
                           medicalWhatsapp: medicalWaInput,
+                          commentDeleteWindowMinutes: Math.max(
+                            0,
+                            Math.min(1440, parsedDeleteMins)
+                          ),
                         }),
                       });
                       const data = await res.json();
@@ -3548,6 +4294,9 @@ export function AdminDashboardClient({
                         );
                       }
                       setMedicalWaInput(data.settings.medicalWhatsapp);
+                      setCommentDeleteMinutesInput(
+                        String(data.settings.commentDeleteWindowMinutes ?? 10)
+                      );
                       showToast(
                         "success",
                         data.settings.isFreeWindowActive &&
@@ -3604,21 +4353,70 @@ export function AdminDashboardClient({
                     </p>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="admin-medical-wa"
-                      className="block text-xs font-bold text-slate-700 mb-1.5"
-                    >
-                      Nomor WhatsApp Darurat Medis (Halaman Personal QR)
-                    </label>
-                    <input
-                      id="admin-medical-wa"
-                      type="text"
-                      value={medicalWaInput}
-                      onChange={(e) => setMedicalWaInput(e.target.value)}
-                      placeholder="Contoh: 081234567890 atau 6281234567890"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-                    />
+                  {/* Batas Waktu Hapus Komentar oleh Pengunjung */}
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div>
+                      <label
+                        htmlFor="admin-comment-delete-mins"
+                        className="block text-xs font-extrabold text-slate-800"
+                      >
+                        Batas Waktu Hapus Komentar Pengunjung (Menit)
+                      </label>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Pengunjung hanya bisa menghapus komentarnya sendiri dalam
+                        batas menit ini. Isi <strong>0</strong> agar komentar tidak
+                        bisa dihapus pengunjung (Admin tetap selalu bisa hapus).
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: "Kunci (0 mnt)", val: 0 },
+                        { label: "1 Menit", val: 1 },
+                        { label: "5 Menit", val: 5 },
+                        { label: "10 Menit", val: 10 },
+                        { label: "15 Menit", val: 15 },
+                        { label: "30 Menit", val: 30 },
+                      ].map((opt) => {
+                        const active =
+                          Number(commentDeleteMinutesInput) === opt.val;
+                        return (
+                          <button
+                            key={opt.val}
+                            type="button"
+                            onClick={() =>
+                              setCommentDeleteMinutesInput(String(opt.val))
+                            }
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                              active
+                                ? "bg-blue-900 text-white border-blue-900"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="admin-comment-delete-mins"
+                        type="number"
+                        min={0}
+                        max={1440}
+                        step={1}
+                        inputMode="numeric"
+                        value={commentDeleteMinutesInput}
+                        onChange={(e) =>
+                          setCommentDeleteMinutesInput(e.target.value)
+                        }
+                        className="w-32 px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
+                      />
+                      <span className="text-xs font-semibold text-slate-600">
+                        menit setelah komentar dikirim
+                      </span>
+                    </div>
                   </div>
 
                   <button

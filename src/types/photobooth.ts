@@ -51,6 +51,29 @@ export interface PhotoDto {
   printedAt: string | null;
   isPickedUp: boolean;
   pickedUpAt: string | null;
+  likeCount?: number;
+  commentCount?: number;
+  likedByMe?: boolean;
+  comments?: PhotoCommentDto[];
+  createdAt: string;
+}
+
+export interface VisitorDto {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface PhotoCommentDto {
+  id: string;
+  content: string;
+  visitorName: string;
+  visitorEmail?: string;
+  ipAddress?: string;
+  isMine: boolean;
+  canDelete: boolean;
+  canDeleteByAdmin?: boolean;
+  deleteExpiresAt?: string | null;
   createdAt: string;
 }
 

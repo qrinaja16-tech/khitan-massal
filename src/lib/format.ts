@@ -8,6 +8,17 @@ export function formatWibTime(dateInput: Date | string): string {
   }).format(date);
 }
 
+export function formatWibDateTimeShort(dateInput: Date | string): string {
+  const date = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  const datePart = new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  }).format(date);
+  return `${datePart}, ${formatWibTime(date)}`;
+}
+
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 KB";
   if (bytes < 1024) return `${bytes} B`;
@@ -58,4 +69,18 @@ export function toCloudinaryProtectedPreviewUrl(
   }
   const transform = `c_limit,w_${width},q_55,f_jpg`;
   return url.replace("/upload/", `/upload/${transform}/`);
+}
+
+/**
+ * Menghasilkan URL JPEG pratinjau ber-watermark "Adverta Media" langsung dari Cloudinary
+ * khusus untuk Open Graph / Preview WhatsApp (<150KB, watermark tertanam permanen di piksel).
+ */
+export function toCloudinaryWatermarkedOgUrl(url: string): string {
+  if (!url || !url.includes("res.cloudinary.com") || !url.includes("/upload/")) {
+    return url;
+  }
+  const cleanBase = url.replace(/\/upload\/(?:[^/]+\/)*(v\d+\/)/, "/upload/$1");
+  const wmTransform =
+    "c_limit,w_630,q_70,f_jpg/co_rgb:ffffff,l_text:Arial_30_bold:%20%20Adverta%20Media%20%20/e_shadow:40,o_38,a_-28/fl_layer_apply,fl_tiled";
+  return cleanBase.replace("/upload/", `/upload/${wmTransform}/`);
 }

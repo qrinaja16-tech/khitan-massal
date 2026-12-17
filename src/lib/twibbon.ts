@@ -166,24 +166,28 @@ export function renderTwibbonCanvas(options: {
     ctx.drawImage(frameImg, 0, 0, width, height);
   }
 
-  // QR Code KHUSUS untuk versi Print A5 saja, di POJOK KIRI BAWAH dengan Quiet Zone putih tajam
-  // dan ukuran dinamis (10% - 28% lebar kertas A5). Tidak pernah tampil pada Publish Portrait.
+  // QR Code KHUSUS untuk versi Print A5 saja, di POJOK KIRI BAWAH dengan Quiet Zone putih tajam,
+  // teks "BUTUH FOTO?" & "SCAN DI SINI", dan ukuran dinamis (10% - 28% lebar kertas A5).
+  // Tidak pernah tampil pada Publish Portrait.
   if (variant === "print" && includeQr && cachedQrCanvas) {
     const pct = clampQrSizePercent(qrSizePercent);
-    const boxSize = Math.round(width * (pct / 100));
-    const pad = Math.max(12, Math.round(boxSize * 0.1));
-    const qrInner = boxSize - pad * 2;
+    const boxW = Math.round(width * (pct / 100));
+    const padX = Math.max(12, Math.round(boxW * 0.085));
+    const qrInner = boxW - padX * 2;
+    const topBandH = Math.max(26, Math.round(boxW * 0.19));
+    const bottomBandH = Math.max(28, Math.round(boxW * 0.21));
+    const boxH = topBandH + qrInner + bottomBandH;
     const marginX = Math.round(width * 0.03);
-    const marginBottom = Math.round(height * 0.022);
+    const marginBottom = Math.round(height * 0.02);
     const boxX = marginX;
-    const boxY = height - boxSize - marginBottom;
+    const boxY = height - boxH - marginBottom;
 
     ctx.save();
-    ctx.shadowColor = "rgba(15, 23, 42, 0.22)";
+    ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
     ctx.shadowBlur = Math.round(width * 0.012);
     ctx.shadowOffsetY = Math.round(width * 0.004);
     ctx.fillStyle = "#FFFFFF";
-    drawRoundedRect(ctx, boxX, boxY, boxSize, boxSize, Math.round(boxSize * 0.09));
+    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, Math.round(boxW * 0.085));
     ctx.fill();
 
     ctx.shadowColor = "transparent";
@@ -191,9 +195,58 @@ export function renderTwibbonCanvas(options: {
     ctx.lineWidth = Math.max(3, Math.round(width * 0.0025));
     ctx.stroke();
 
-    // Disable smoothing so QR modules stay razor-sharp & crystal clear when printed
+    // Teks atas: "BUTUH FOTO?"
+    const headerFontPx = Math.max(14, Math.round(boxW * 0.11));
+    ctx.fillStyle = "#0F172A";
+    ctx.font = `800 ${headerFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      "BUTUH FOTO?",
+      boxX + boxW / 2,
+      boxY + topBandH * 0.54,
+      boxW - padX * 1.2
+    );
+
+    // QR Code tajam tanpa blur (imageSmoothingEnabled = false)
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(cachedQrCanvas, boxX + pad, boxY + pad, qrInner, qrInner);
+    ctx.drawImage(
+      cachedQrCanvas,
+      boxX + padX,
+      boxY + topBandH,
+      qrInner,
+      qrInner
+    );
+    ctx.imageSmoothingEnabled = true;
+
+    // Strip / Teks bawah: "SCAN DI SINI"
+    const footerPillPadX = Math.max(8, Math.round(boxW * 0.06));
+    const footerPillH = Math.max(20, Math.round(bottomBandH * 0.72));
+    const footerPillY =
+      boxY + topBandH + qrInner + (bottomBandH - footerPillH) / 2;
+    ctx.fillStyle = "#047857";
+    drawRoundedRect(
+      ctx,
+      boxX + footerPillPadX,
+      footerPillY,
+      boxW - footerPillPadX * 2,
+      footerPillH,
+      Math.round(footerPillH * 0.35)
+    );
+    ctx.fill();
+
+    const footerFontPx = Math.max(13, Math.round(boxW * 0.105));
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `800 ${footerFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      "SCAN DI SINI",
+      boxX + boxW / 2,
+      footerPillY + footerPillH / 2 + 1,
+      boxW - footerPillPadX * 2.4
+    );
+
     ctx.restore();
   }
 }

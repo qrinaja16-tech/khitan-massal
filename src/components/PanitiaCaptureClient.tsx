@@ -16,11 +16,13 @@ import {
   ShieldCheck,
   SwitchCamera,
   Upload,
+  Wifi,
+  WifiOff,
   X,
 } from "lucide-react";
 import type { PhotoDto, TwibbonSessionDto } from "@/types/photobooth";
 import type { PanitiaJobType } from "@/lib/auth";
-import { formatBytes, formatWibTime } from "@/lib/format";
+import { formatBytes, formatWibDateTimeShort } from "@/lib/format";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 import { PanitiaPwaInstallButton } from "@/components/PanitiaPwaInstallButton";
 
@@ -93,6 +95,21 @@ export function PanitiaCaptureClient({
   const [parentWhatsapp, setParentWhatsapp] = useState("");
   const [historySearch, setHistorySearch] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueue, setOfflineQueue] = useState<
+    Array<{
+      id: string;
+      blob: Blob;
+      fileName: string;
+      participantName: string;
+      parentWhatsapp: string;
+      deviceLabel: string;
+      sessionId: string | null;
+      queuedAt: string;
+    }>
+  >([]);
+  const [flushingQueue, setFlushingQueue] = useState(false);
+  const flushingRef = useRef(false);
   const [uploadStatus, setUploadStatus] = useState<{
     type: "idle" | "success" | "error";
     message?: string;
@@ -321,29 +338,56 @@ export function PanitiaCaptureClient({
     setUploading(true);
     setUploadStatus({ type: "idle" });
 
+    const safeFilePart = participantName.trim()
+      ? `-${participantName
+          .trim()
+          .replace(/[^a-zA-Z0-9\s-]/g, "")
+          .replace(/\s+/g, "-")}`
+      : "";
+    const fileName = `${nextQueueCode}${safeFilePart}.jpg`;
+    const itemSnapshot = {
+      id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      blob: capturedBlob,
+      fileName,
+      participantName: participantName.trim(),
+      parentWhatsapp: parentWhatsapp.trim(),
+      deviceLabel,
+      sessionId: activeSession?.id || null,
+      queuedAt: new Date().toISOString(),
+    };
+
+    const enqueueOffline = (reasonMsg: string) => {
+      setOfflineQueue((prev) => [...prev, itemSnapshot]);
+      handleRetake();
+      setUploadStatus({
+        type: "success",
+        message: reasonMsg,
+      });
+    };
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      enqueueOffline(
+        `Mode Offline: ${fileName} masuk antrean otomatis & akan dikirim saat sinyal kembali!`
+      );
+      setUploading(false);
+      return;
+    }
+
     try {
       const formData = new FormData();
-      const safeFilePart = participantName.trim()
-        ? `-${participantName
-            .trim()
-            .replace(/[^a-zA-Z0-9\s-]/g, "")
-            .replace(/\s+/g, "-")}`
-        : "";
       formData.append(
         "file",
-        new File([capturedBlob], `${nextQueueCode}${safeFilePart}.jpg`, {
-          type: "image/jpeg",
-        })
+        new File([capturedBlob], fileName, { type: "image/jpeg" })
       );
-      if (activeSession?.id) {
-        formData.append("sessionId", activeSession.id);
+      if (itemSnapshot.sessionId) {
+        formData.append("sessionId", itemSnapshot.sessionId);
       }
-      formData.append("deviceLabel", deviceLabel);
-      if (participantName.trim()) {
-        formData.append("participantName", participantName.trim());
+      formData.append("deviceLabel", itemSnapshot.deviceLabel);
+      if (itemSnapshot.participantName) {
+        formData.append("participantName", itemSnapshot.participantName);
       }
-      if (parentWhatsapp.trim()) {
-        formData.append("parentWhatsapp", parentWhatsapp.trim());
+      if (itemSnapshot.parentWhatsapp) {
+        formData.append("parentWhatsapp", itemSnapshot.parentWhatsapp);
       }
 
       const res = await fetch("/api/photos/upload", {
@@ -353,6 +397,13 @@ export function PanitiaCaptureClient({
       const data = await res.json();
 
       if (!res.ok) {
+        if (res.status >= 500) {
+          enqueueOffline(
+            `Server sibuk (${res.status}): ${fileName} disimpan ke antrean kirim otomatis.`
+          );
+          setUploading(false);
+          return;
+        }
         setUploadStatus({
           type: "error",
           message: data.error || "Gagal mengunggah foto ke Cloudinary.",
@@ -368,14 +419,93 @@ export function PanitiaCaptureClient({
       handleRetake();
       await refreshQueue();
     } catch {
-      setUploadStatus({
-        type: "error",
-        message: "Koneksi gagal saat mengirim file JPG.",
-      });
+      enqueueOffline(
+        `Sinyal terputus: ${fileName} disimpan ke antrean offline & akan dikirim otomatis!`
+      );
     } finally {
       setUploading(false);
     }
   };
+
+  const flushOfflineQueue = useCallback(async () => {
+    if (flushingRef.current || offlineQueue.length === 0) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+    flushingRef.current = true;
+    setFlushingQueue(true);
+    let sentCount = 0;
+
+    try {
+      for (const item of offlineQueue) {
+        try {
+          const formData = new FormData();
+          formData.append(
+            "file",
+            new File([item.blob], item.fileName, { type: "image/jpeg" })
+          );
+          if (item.sessionId) formData.append("sessionId", item.sessionId);
+          formData.append("deviceLabel", item.deviceLabel);
+          if (item.participantName) {
+            formData.append("participantName", item.participantName);
+          }
+          if (item.parentWhatsapp) {
+            formData.append("parentWhatsapp", item.parentWhatsapp);
+          }
+
+          const res = await fetch("/api/photos/upload", {
+            method: "POST",
+            body: formData,
+          });
+          if (res.ok) {
+            sentCount += 1;
+            setOfflineQueue((prev) => prev.filter((q) => q.id !== item.id));
+          } else if (res.status < 500) {
+            setOfflineQueue((prev) => prev.filter((q) => q.id !== item.id));
+          } else {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+
+      if (sentCount > 0) {
+        setUploadStatus({
+          type: "success",
+          message: `Auto-Sync: ${sentCount} foto dari antrean offline berhasil terkirim!`,
+        });
+        await refreshQueue();
+      }
+    } finally {
+      flushingRef.current = false;
+      setFlushingQueue(false);
+    }
+  }, [offlineQueue, refreshQueue]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const initTimer = setTimeout(() => setIsOnline(navigator.onLine), 0);
+    const onOnline = () => {
+      setIsOnline(true);
+      void flushOfflineQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      clearTimeout(initTimer);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [flushOfflineQueue]);
+
+  useEffect(() => {
+    if (!isOnline || offlineQueue.length === 0) return;
+    const t = setInterval(() => {
+      void flushOfflineQueue();
+    }, 10_000);
+    return () => clearInterval(t);
+  }, [isOnline, offlineQueue.length, flushOfflineQueue]);
 
   const handleTogglePickedUp = async (photo: PhotoDto) => {
     if (!canPickup) return;
@@ -442,7 +572,23 @@ export function PanitiaCaptureClient({
             </div>
           </div>
         </div>
-        <PanitiaPwaInstallButton compact />
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-extrabold border ${
+              isOnline
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : "bg-amber-50 border-amber-200 text-amber-800"
+            }`}
+          >
+            {isOnline ? (
+              <Wifi className="w-3 h-3" />
+            ) : (
+              <WifiOff className="w-3 h-3" />
+            )}
+            {isOnline ? "Online" : "Offline"}
+          </span>
+          <PanitiaPwaInstallButton compact />
+        </div>
       </header>
 
       {/* Mobile Backdrop */}
@@ -481,6 +627,28 @@ export function PanitiaCaptureClient({
                 ? "Akses Penuh (Admin)"
                 : JOB_LABELS[currentJob]}
             </span>
+          </div>
+
+          <div
+            className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+              isOnline
+                ? "bg-slate-50 border-slate-200 text-slate-700"
+                : "bg-amber-50 border-amber-200 text-amber-800"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {isOnline ? (
+                <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+              )}
+              {isOnline ? "Jaringan Online" : "Offline (Auto-Antre)"}
+            </span>
+            {offlineQueue.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-extrabold">
+                {offlineQueue.length}
+              </span>
+            )}
           </div>
 
           <PanitiaPwaInstallButton />
@@ -565,6 +733,34 @@ export function PanitiaCaptureClient({
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-4xl w-full mx-auto space-y-5">
+        {offlineQueue.length > 0 && (
+          <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+            <div className="flex items-center gap-2.5">
+              <CloudUpload className="w-5 h-5 text-amber-700 shrink-0" />
+              <div className="text-xs">
+                <p className="font-extrabold text-amber-950">
+                  Antrean Upload Offline ({offlineQueue.length} foto menunggu)
+                </p>
+                <p className="text-amber-800">
+                  {isOnline
+                    ? "Sinyal kembali online — foto siap dikirim ulang otomatis."
+                    : "Sinyal sedang terputus. Foto aman tersimpan dan otomatis terkirim saat online."}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!isOnline || flushingQueue}
+              onClick={() => void flushOfflineQueue()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold transition disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${flushingQueue ? "animate-spin" : ""}`}
+              />
+              {flushingQueue ? "Mengirim..." : "Kirim Ulang Sekarang"}
+            </button>
+          </div>
+        )}
         {!canCapture && !canPickup && (
           <div className="bg-white border border-amber-200 rounded-2xl p-8 text-center space-y-2 shadow-2xs max-w-lg mx-auto mt-8">
             <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
@@ -886,7 +1082,7 @@ export function PanitiaCaptureClient({
                                   : ""}
                               </p>
                               <span className="text-[10px] text-slate-400 shrink-0">
-                                {formatWibTime(item.capturedAt)}
+                                {formatWibDateTimeShort(item.capturedAt)} WIB
                               </span>
                             </div>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

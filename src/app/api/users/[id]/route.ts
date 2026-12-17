@@ -67,11 +67,13 @@ export async function PATCH(
     });
 
     void recordActivity({
-      action: "Update Anggota",
+      action: password ? "Reset Password Anggota" : "Update Anggota",
       category: "AUTH",
       actor: admin.name,
       role: admin.role,
-      detail: `Memperbarui data ${updated.name} (Tugas: ${updated.panitiaJob})`,
+      detail: password
+        ? `Mengisi ulang password akun ${updated.name} (${updated.phone || updated.username})`
+        : `Memperbarui data ${updated.name} (Tugas: ${updated.panitiaJob})`,
       request,
     });
 

@@ -21,6 +21,15 @@ function isPublicApiRequest(request: NextRequest): boolean {
   if (method === "POST" && pathname === "/api/activity/visit") {
     return true;
   }
+  if (method === "GET" && pathname === "/api/visitor/auth") {
+    return true;
+  }
+  if (
+    (method === "GET" || method === "POST" || method === "DELETE") &&
+    /^\/api\/photos\/[^/]+\/social$/.test(pathname)
+  ) {
+    return true;
+  }
   if (method === "POST" && pathname === "/api/payments/qris") {
     return true;
   }
@@ -34,14 +43,15 @@ function isPublicApiRequest(request: NextRequest): boolean {
     return true;
   }
   if (
-    (method === "GET" || method === "OPTIONS") &&
+    (method === "GET" || method === "OPTIONS" || method === "PATCH") &&
     pathname === "/api/umum"
   ) {
+    // PATCH diverifikasi langsung di route (cookie Admin atau Bearer token Penyelenggara)
     return true;
   }
   if (
     (method === "POST" || method === "OPTIONS") &&
-    pathname === "/api/umum/visit"
+    (pathname === "/api/umum/visit" || pathname === "/api/umum/organizer/login")
   ) {
     return true;
   }
@@ -69,6 +79,7 @@ export async function proxy(request: NextRequest) {
     }
 
     const adminOnlyApi =
+      pathname.startsWith("/api/admin") ||
       pathname.startsWith("/api/users") ||
       pathname.startsWith("/api/printers") ||
       pathname.startsWith("/api/activity") ||

@@ -956,16 +956,34 @@ export function PrintSheetModal({
                         {showPersonalQr && (
                           <div
                             style={{ width: `${qrSizePercent}%` }}
-                            className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-md shadow-md border border-slate-300 flex items-center justify-center"
+                            className="absolute bottom-[2%] left-[3%] bg-white px-[1.4%] py-[1.2%] rounded-md shadow-md border border-slate-300 flex flex-col items-center gap-[2px]"
                           >
-                            <QRCodeSVG
-                              value={buildParticipantQrUrl(p)}
-                              level="M"
-                              bgColor="#FFFFFF"
-                              fgColor="#0F172A"
-                              includeMargin={false}
-                              className="w-full h-full"
-                            />
+                            <span
+                              style={{
+                                fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.34))}px`,
+                              }}
+                              className="font-extrabold text-slate-900 leading-none tracking-tight whitespace-nowrap"
+                            >
+                              BUTUH FOTO?
+                            </span>
+                            <div className="w-full aspect-square">
+                              <QRCodeSVG
+                                value={buildParticipantQrUrl(p)}
+                                level="M"
+                                bgColor="#FFFFFF"
+                                fgColor="#0F172A"
+                                includeMargin={false}
+                                className="w-full h-full"
+                              />
+                            </div>
+                            <span
+                              style={{
+                                fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.32))}px`,
+                              }}
+                              className="w-full text-center py-[2px] rounded bg-emerald-700 text-white font-extrabold leading-none tracking-tight whitespace-nowrap"
+                            >
+                              SCAN DI SINI
+                            </span>
                           </div>
                         )}
                         <a
@@ -1009,16 +1027,34 @@ export function PrintSheetModal({
                       {showPersonalQr && (
                         <div
                           style={{ width: `${qrSizePercent}%` }}
-                          className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-md shadow-md border border-slate-300 flex items-center justify-center"
+                          className="absolute bottom-[2%] left-[3%] bg-white px-[1.4%] py-[1.2%] rounded-md shadow-md border border-slate-300 flex flex-col items-center gap-[2px]"
                         >
-                          <QRCodeSVG
-                            value={buildParticipantQrUrl(photo1)}
-                            level="M"
-                            bgColor="#FFFFFF"
-                            fgColor="#0F172A"
-                            includeMargin={false}
-                            className="w-full h-full"
-                          />
+                          <span
+                            style={{
+                              fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.34))}px`,
+                            }}
+                            className="font-extrabold text-slate-900 leading-none tracking-tight whitespace-nowrap"
+                          >
+                            BUTUH FOTO?
+                          </span>
+                          <div className="w-full aspect-square">
+                            <QRCodeSVG
+                              value={buildParticipantQrUrl(photo1)}
+                              level="M"
+                              bgColor="#FFFFFF"
+                              fgColor="#0F172A"
+                              includeMargin={false}
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <span
+                            style={{
+                              fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.32))}px`,
+                            }}
+                            className="w-full text-center py-[2px] rounded bg-emerald-700 text-white font-extrabold leading-none tracking-tight whitespace-nowrap"
+                          >
+                            SCAN DI SINI
+                          </span>
                         </div>
                       )}
                       <a
@@ -1106,16 +1142,34 @@ export function PrintSheetModal({
                     {showPersonalQr && (
                       <div
                         style={{ width: `${qrSizePercent}%` }}
-                        className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-lg border border-slate-300 flex items-center justify-center"
+                        className="absolute bottom-[2%] left-[3%] bg-white px-[1.5%] py-[1.2%] rounded-lg border border-slate-300 flex flex-col items-center gap-0.5"
                       >
-                        <QRCodeSVG
-                          value={buildParticipantQrUrl(p)}
-                          level="M"
-                          bgColor="#FFFFFF"
-                          fgColor="#0F172A"
-                          includeMargin={false}
-                          className="w-full h-full"
-                        />
+                        <span
+                          style={{
+                            fontSize: `${Math.max(7, Math.round(qrSizePercent * 0.52))}px`,
+                          }}
+                          className="font-extrabold text-slate-900 leading-none whitespace-nowrap"
+                        >
+                          BUTUH FOTO?
+                        </span>
+                        <div className="w-full aspect-square">
+                          <QRCodeSVG
+                            value={buildParticipantQrUrl(p)}
+                            level="M"
+                            bgColor="#FFFFFF"
+                            fgColor="#0F172A"
+                            includeMargin={false}
+                            className="w-full h-full"
+                          />
+                        </div>
+                        <span
+                          style={{
+                            fontSize: `${Math.max(7, Math.round(qrSizePercent * 0.48))}px`,
+                          }}
+                          className="w-full text-center py-0.5 rounded bg-emerald-700 text-white font-extrabold leading-none whitespace-nowrap"
+                        >
+                          SCAN DI SINI
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1145,16 +1199,34 @@ export function PrintSheetModal({
                 {showPersonalQr && (
                   <div
                     style={{ width: `${qrSizePercent}%` }}
-                    className="absolute bottom-[2.2%] left-[3%] aspect-square bg-white p-[1.5%] rounded-lg border border-slate-300 flex items-center justify-center"
+                    className="absolute bottom-[2%] left-[3%] bg-white px-[1.5%] py-[1.2%] rounded-lg border border-slate-300 flex flex-col items-center gap-0.5"
                   >
-                    <QRCodeSVG
-                      value={buildParticipantQrUrl(photo1)}
-                      level="M"
-                      bgColor="#FFFFFF"
-                      fgColor="#0F172A"
-                      includeMargin={false}
-                      className="w-full h-full"
-                    />
+                    <span
+                      style={{
+                        fontSize: `${Math.max(8, Math.round(qrSizePercent * 0.58))}px`,
+                      }}
+                      className="font-extrabold text-slate-900 leading-none whitespace-nowrap"
+                    >
+                      BUTUH FOTO?
+                    </span>
+                    <div className="w-full aspect-square">
+                      <QRCodeSVG
+                        value={buildParticipantQrUrl(photo1)}
+                        level="M"
+                        bgColor="#FFFFFF"
+                        fgColor="#0F172A"
+                        includeMargin={false}
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <span
+                      style={{
+                        fontSize: `${Math.max(8, Math.round(qrSizePercent * 0.54))}px`,
+                      }}
+                      className="w-full text-center py-0.5 rounded bg-emerald-700 text-white font-extrabold leading-none whitespace-nowrap"
+                    >
+                      SCAN DI SINI
+                    </span>
                   </div>
                 )}
               </div>

@@ -2,12 +2,17 @@ import os from "node:os";
 import { prisma } from "@/lib/prisma";
 
 export function extractClientIp(request: Request): string {
+  const vercelFwd = request.headers.get("x-vercel-forwarded-for");
   const forwarded = request.headers.get("x-forwarded-for");
   const realIp = request.headers.get("x-real-ip");
   const cfIp = request.headers.get("cf-connecting-ip");
 
   let raw =
-    forwarded?.split(",")[0]?.trim() || realIp?.trim() || cfIp?.trim() || "";
+    vercelFwd?.split(",")[0]?.trim() ||
+    forwarded?.split(",")[0]?.trim() ||
+    cfIp?.trim() ||
+    realIp?.trim() ||
+    "";
 
   if (!raw) {
     return "Lokal (127.0.0.1)";
@@ -73,7 +78,8 @@ export async function recordActivity(input: {
     | "PRINT"
     | "AUTH"
     | "SESSION"
-    | "PAYMENT";
+    | "PAYMENT"
+    | "SOCIAL";
   actor: string;
   role: string;
   targetCode?: string | null;

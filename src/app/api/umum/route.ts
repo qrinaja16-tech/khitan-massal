@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
+import { verifySessionToken } from "@/lib/jwt";
 import { getAppSettings, updateAppSettings } from "@/lib/settings";
 import { recordActivity } from "@/lib/activity";
 import { containsHtmlOrPhpPayload } from "@/lib/validations";
@@ -9,7 +10,7 @@ import { containsHtmlOrPhpPayload } from "@/lib/validations";
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PATCH, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
   "Cache-Control": "no-store",
 };
 
@@ -154,11 +155,21 @@ export async function GET() {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const admin = await requireRole(["ADMIN"]);
+    // Admin via cookie dashboard, ATAU Penyelenggara via Bearer token (halaman penyelenggara.html)
+    let admin = await requireRole(["ADMIN"]);
+    let isOrganizer = false;
+    if (!admin) {
+      const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+      const session = bearer ? await verifySessionToken(bearer) : null;
+      if (session && (session.role === "ADMIN" || session.role === "PANITIA")) {
+        admin = session;
+        isOrganizer = session.role === "PANITIA";
+      }
+    }
     if (!admin) {
       return NextResponse.json(
-        { error: "Akses ditolak. Hanya Admin yang dapat mengubah data pendaftaran umum." },
-        { status: 403 }
+        { error: "Sesi berakhir atau akses ditolak. Silakan login ulang." },
+        { status: 401, headers: CORS_HEADERS }
       );
     }
 
@@ -167,11 +178,21 @@ export async function PATCH(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Input pengaturan umum tidak valid." },
-        { status: 400 }
+        { status: 400, headers: CORS_HEADERS }
       );
     }
 
-    const updated = await updateAppSettings(parsed.data);
+    // Penyelenggara hanya boleh: buka/tutup, jumlah terdaftar, kuota, pesan penutupan
+    const data = isOrganizer
+      ? {
+          umumIsOpen: parsed.data.umumIsOpen,
+          umumRegisteredCount: parsed.data.umumRegisteredCount,
+          umumQuota: parsed.data.umumQuota,
+          umumClosedMessage: parsed.data.umumClosedMessage,
+        }
+      : parsed.data;
+
+    const updated = await updateAppSettings(data);
     const quota = Math.max(1, updated.umumQuota);
     const registeredCount = Math.max(0, updated.umumRegisteredCount);
     const remainingQuota = Math.max(0, quota - registeredCount);
@@ -208,12 +229,12 @@ export async function PATCH(request: NextRequest) {
         },
         closedMessage: updated.umumClosedMessage,
       },
-    });
+    }, { headers: CORS_HEADERS });
   } catch (error) {
     console.error("PATCH /api/umum error:", error);
     return NextResponse.json(
       { error: "Gagal menyimpan pengaturan pendaftaran umum." },
-      { status: 500 }
+      { status: 500, headers: CORS_HEADERS }
     );
   }
 }

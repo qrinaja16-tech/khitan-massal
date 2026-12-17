@@ -101,6 +101,7 @@ export default async function AdminPage() {
       initialMedicalWhatsapp={appSettings.medicalWhatsapp}
       initialFreeUntilEnabled={appSettings.freeUntilEnabled}
       initialFreeUntilAt={appSettings.freeUntilAt}
+      initialCommentDeleteWindowMinutes={appSettings.commentDeleteWindowMinutes}
       initialUmum={{
         isOpen: appSettings.umumIsOpen,
         registeredCount: appSettings.umumRegisteredCount,

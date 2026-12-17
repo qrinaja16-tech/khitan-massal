@@ -24,6 +24,7 @@ export interface AppSettingsDto {
   umumAdmin2Name: string;
   umumAdmin2Phone: string;
   umumClosedMessage: string;
+  commentDeleteWindowMinutes: number;
 }
 
 interface RawCachedSettings {
@@ -39,6 +40,7 @@ interface RawCachedSettings {
   umumAdmin2Name: string;
   umumAdmin2Phone: string;
   umumClosedMessage: string;
+  commentDeleteWindowMinutes: number;
 }
 
 const CACHE_TTL_MS = 5000;
@@ -72,6 +74,7 @@ function enrichSettings(raw: RawCachedSettings): AppSettingsDto {
     umumAdmin2Name: raw.umumAdmin2Name,
     umumAdmin2Phone: raw.umumAdmin2Phone,
     umumClosedMessage: raw.umumClosedMessage,
+    commentDeleteWindowMinutes: raw.commentDeleteWindowMinutes,
   };
 }
 
@@ -109,6 +112,7 @@ export async function getAppSettings(
           umumAdmin2Name: "Bu Laila",
           umumAdmin2Phone: "6281336946176",
           umumClosedMessage: DEFAULT_UMUM_CLOSED_MESSAGE,
+          commentDeleteWindowMinutes: 10,
         },
       });
     }
@@ -128,6 +132,10 @@ export async function getAppSettings(
       umumAdmin2Name: row.umumAdmin2Name || "Bu Laila",
       umumAdmin2Phone: row.umumAdmin2Phone || "6281336946176",
       umumClosedMessage: row.umumClosedMessage || DEFAULT_UMUM_CLOSED_MESSAGE,
+      commentDeleteWindowMinutes:
+        typeof row.commentDeleteWindowMinutes === "number"
+          ? row.commentDeleteWindowMinutes
+          : 10,
     };
 
     cachedSettings = { value: raw, expiresAt: Date.now() + CACHE_TTL_MS };
@@ -147,6 +155,7 @@ export async function getAppSettings(
       umumAdmin2Name: "Bu Laila",
       umumAdmin2Phone: "6281336946176",
       umumClosedMessage: DEFAULT_UMUM_CLOSED_MESSAGE,
+      commentDeleteWindowMinutes: 10,
     });
   }
 }
@@ -164,6 +173,7 @@ export async function updateAppSettings(input: {
   umumAdmin2Name?: string;
   umumAdmin2Phone?: string;
   umumClosedMessage?: string;
+  commentDeleteWindowMinutes?: number;
 }): Promise<AppSettingsDto> {
   const current = await getAppSettings(true);
   const nextPrice =
@@ -220,6 +230,10 @@ export async function updateAppSettings(input: {
     input.umumClosedMessage !== undefined
       ? input.umumClosedMessage
       : current.umumClosedMessage;
+  const nextCommentDeleteMins =
+    input.commentDeleteWindowMinutes !== undefined
+      ? Math.max(0, Math.min(1440, Math.round(input.commentDeleteWindowMinutes)))
+      : current.commentDeleteWindowMinutes;
 
   const saved = await prisma.appSetting.upsert({
     where: { id: "default" },
@@ -236,6 +250,7 @@ export async function updateAppSettings(input: {
       umumAdmin2Name: nextAdmin2Name,
       umumAdmin2Phone: nextAdmin2Phone,
       umumClosedMessage: nextClosedMsg,
+      commentDeleteWindowMinutes: nextCommentDeleteMins,
     },
     create: {
       id: "default",
@@ -251,6 +266,7 @@ export async function updateAppSettings(input: {
       umumAdmin2Name: nextAdmin2Name,
       umumAdmin2Phone: nextAdmin2Phone,
       umumClosedMessage: nextClosedMsg,
+      commentDeleteWindowMinutes: nextCommentDeleteMins,
     },
   });
 
@@ -267,6 +283,7 @@ export async function updateAppSettings(input: {
     umumAdmin2Name: saved.umumAdmin2Name,
     umumAdmin2Phone: saved.umumAdmin2Phone,
     umumClosedMessage: saved.umumClosedMessage,
+    commentDeleteWindowMinutes: saved.commentDeleteWindowMinutes,
   };
 
   cachedSettings = { value: raw, expiresAt: Date.now() + CACHE_TTL_MS };

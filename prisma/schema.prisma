@@ -89,6 +89,8 @@ model Photo {
   isPickedUp       Boolean        @default(false)
   pickedUpAt       DateTime?
   payments         PaymentOrder[]
+  likes            PhotoLike[]
+  comments         PhotoComment[]
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -147,6 +149,78 @@ model AppSetting {
   umumAdmin1Phone     String    @default("6283111659962")
   umumAdmin2Name      String    @default("Bu Laila")
   umumAdmin2Phone     String    @default("6281336946176")
-  umumClosedMessage   String    @default("Mohon maaf, pendaftaran Khitan Massal Gratis saat ini telah ditutup. Terima kasih atas antusiasme Bapak/Ibu.")
-  updatedAt           DateTime  @updatedAt
+  umumClosedMessage          String    @default("Mohon maaf, pendaftaran Khitan Massal Gratis saat ini telah ditutup. Terima kasih atas antusiasme Bapak/Ibu.")
+  commentDeleteWindowMinutes Int       @default(10)
+  updatedAt                  DateTime  @updatedAt
+}
+
+model VisitorAccount {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  name          String
+  passwordHash  String?
+  emailVerified Boolean        @default(true)
+  ipAddress     String         @default("-")
+  deviceInfo    String         @default("-")
+  likes         PhotoLike[]
+  comments      PhotoComment[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([email])
+}
+
+model VisitorOtp {
+  id        String    @id @default(cuid())
+  email     String
+  otpHash   String
+  purpose   String    @default("REGISTER")
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  ipAddress String    @default("-")
+  createdAt DateTime  @default(now())
+
+  @@index([email, createdAt])
+  @@index([expiresAt])
+}
+
+model BlockedIp {
+  id        String   @id @default(cuid())
+  ipAddress String   @unique
+  reason    String   @default("Spam / penyalahgunaan")
+  blockedBy String   @default("Admin")
+  createdAt DateTime @default(now())
+
+  @@index([ipAddress])
+}
+
+model PhotoLike {
+  id         String         @id @default(cuid())
+  photoId    String
+  photo      Photo          @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  visitorId  String
+  visitor    VisitorAccount @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  ipAddress  String         @default("-")
+  deviceInfo String         @default("-")
+  createdAt  DateTime       @default(now())
+
+  @@unique([photoId, visitorId])
+  @@index([photoId])
+  @@index([visitorId])
+}
+
+model PhotoComment {
+  id         String         @id @default(cuid())
+  photoId    String
+  photo      Photo          @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  visitorId  String
+  visitor    VisitorAccount @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  content    String         @db.VarChar(250)
+  ipAddress  String         @default("-")
+  deviceInfo String         @default("-")
+  createdAt  DateTime       @default(now())
+
+  @@index([photoId, createdAt])
+  @@index([visitorId])
 }

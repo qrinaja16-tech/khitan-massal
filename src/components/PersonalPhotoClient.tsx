@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clock, Download, QrCode, ShieldAlert } from "lucide-react";
+import { CheckCircle2, Clock, Download, QrCode, ShieldAlert } from "lucide-react";
+import type { PhotoCommentDto, VisitorDto } from "@/types/photobooth";
 import {
   ProtectedImageBox,
   useAntiCaptureShield,
@@ -10,6 +11,7 @@ import {
   getSavedPaidToken,
   QrisPaymentModal,
 } from "@/components/QrisPaymentModal";
+import { PhotoSocialSection } from "@/components/PhotoSocialSection";
 import { formatRupiah } from "@/lib/format";
 import {
   formatRemainingFreeWindow,
@@ -20,6 +22,7 @@ import {
 
 interface PersonalPhotoClientProps {
   photoId: string;
+  slug?: string | null;
   queueCode: string;
   participantLabel: string;
   participantName: string | null;
@@ -29,10 +32,16 @@ interface PersonalPhotoClientProps {
   photoPrice: number;
   freeUntilEnabled: boolean;
   freeUntilAt: string | null;
+  initialVisitor?: VisitorDto | null;
+  initialLikeCount?: number;
+  initialLikedByMe?: boolean;
+  initialComments?: PhotoCommentDto[];
+  initialCommentDeleteWindowMinutes?: number;
 }
 
 export function PersonalPhotoClient({
   photoId,
+  slug,
   queueCode,
   participantLabel,
   participantName,
@@ -42,11 +51,34 @@ export function PersonalPhotoClient({
   photoPrice,
   freeUntilEnabled,
   freeUntilAt,
+  initialVisitor = null,
+  initialLikeCount = 0,
+  initialLikedByMe = false,
+  initialComments = [],
+  initialCommentDeleteWindowMinutes = 10,
 }: PersonalPhotoClientProps) {
   const { privacyBlur, shieldNotice } = useAntiCaptureShield();
   const [paidToken, setPaidToken] = useState<string | null>(null);
   const [showQris, setShowQris] = useState(false);
   const [nowMs, setNowMs] = useState<number | null>(null);
+  const [visitor, setVisitor] = useState<VisitorDto | null>(initialVisitor);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (visitor) return;
+    let active = true;
+    fetch("/api/visitor/auth", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.visitor) {
+          setVisitor(data.visitor as VisitorDto);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [visitor]);
 
   const freeActive =
     nowMs !== null
@@ -111,8 +143,8 @@ export function PersonalPhotoClient({
             src={previewUrl}
             alt={`Pratinjau ${participantLabel}`}
             watermarkLabel="Adverta Media"
-            className="aspect-[639/1011] w-full rounded-2xl bg-slate-100 border border-slate-200"
-            imgClassName="w-full h-full object-contain"
+            className="aspect-[639/1011] w-full rounded-2xl bg-white border border-slate-200 overflow-hidden"
+            imgClassName="w-full h-full object-cover"
             loading="eager"
             fetchPriority="high"
             obscured={privacyBlur}
@@ -168,8 +200,35 @@ export function PersonalPhotoClient({
               ? "Klik tombol di atas untuk langsung menyimpan file HD asli tanpa watermark ke HP Anda."
               : "Foto pratinjau dilindungi watermark. Selesaikan pembayaran QRIS untuk mendapatkan file HD asli tanpa watermark."}
           </p>
+
+          {/* Like, Komen & Share */}
+          <div className="pt-3 border-t border-slate-100">
+            <PhotoSocialSection
+              photoId={photoId}
+              queueCode={queueCode}
+              participantName={participantName}
+              slug={slug}
+              visitor={visitor}
+              onVisitorAssigned={(v) => setVisitor(v)}
+              initialLikeCount={initialLikeCount}
+              initialLikedByMe={initialLikedByMe}
+              initialComments={initialComments}
+              initialCommentDeleteWindowMinutes={initialCommentDeleteWindowMinutes}
+              onToast={(msg) => {
+                setToastMsg(msg);
+                setTimeout(() => setToastMsg(null), 2500);
+              }}
+            />
+          </div>
         </div>
       </section>
+
+      {toastMsg && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-full bg-slate-950 text-white text-xs font-semibold shadow-xl flex items-center gap-2 border border-white/10">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
 
       <QrisPaymentModal
         photo={

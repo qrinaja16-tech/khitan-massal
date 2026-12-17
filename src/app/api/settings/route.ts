@@ -37,6 +37,12 @@ const patchSettingsSchema = z.object({
       "Nomor WhatsApp Medis minimal 8 digit."
     )
     .optional(),
+  commentDeleteWindowMinutes: z
+    .number()
+    .int("Batas waktu hapus komentar harus angka bulat (menit).")
+    .min(0, "Minimal 0 menit (tidak bisa dihapus).")
+    .max(1440, "Maksimal 1440 menit (24 jam).")
+    .optional(),
 });
 
 export async function GET() {
@@ -79,10 +85,11 @@ export async function PATCH(request: NextRequest) {
         parsed.data.medicalWhatsapp && parsed.data.medicalWhatsapp.length >= 8
           ? parsed.data.medicalWhatsapp
           : undefined,
+      commentDeleteWindowMinutes: parsed.data.commentDeleteWindowMinutes,
     });
 
     void recordActivity({
-      action: "Update Harga & Jadwal Gratis",
+      action: "Update Harga & Aturan Galeri",
       category: "SESSION",
       actor: admin.name,
       role: admin.role,
@@ -94,6 +101,10 @@ export async function PATCH(request: NextRequest) {
         updated.freeUntilEnabled && updated.freeUntilAt
           ? `Aktif s.d. ${formatWibDateTime(updated.freeUntilAt)}`
           : "Nonaktif"
+      } • Batas hapus komen: ${
+        updated.commentDeleteWindowMinutes === 0
+          ? "Terkunci (0 mnt)"
+          : `${updated.commentDeleteWindowMinutes} menit`
       }`,
       request,
     });
