@@ -16,6 +16,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["192.168.141.116", "192.168.1.5", "localhost", "127.0.0.1"],
   productionBrowserSourceMaps: false,
   poweredByHeader: false,
   outputFileTracingIncludes: {

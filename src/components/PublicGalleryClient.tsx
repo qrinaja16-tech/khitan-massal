@@ -6,7 +6,10 @@ import {
   ArrowRight,
   Calendar,
   Camera,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   Heart,
@@ -23,6 +26,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShoppingBag,
   Sparkles,
   Trophy,
   Users,
@@ -49,11 +53,15 @@ import {
 } from "@/lib/pricing";
 import { QrCodeCard } from "@/components/QrCodeCard";
 import {
+  buildWatermarkDataUri,
   ProtectedImageBox,
   useAntiCaptureShield,
 } from "@/components/ProtectedImageBox";
 import {
+  getParticipantGroupKey,
+  getPendingQrisMap,
   getSavedPaidToken,
+  type PendingQrisEntry,
   QrisPaymentModal,
 } from "@/components/QrisPaymentModal";
 import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
@@ -106,8 +114,25 @@ export function PublicGalleryClient({
   const [showQrModal, setShowQrModal] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
   const [lightboxPhoto, setLightboxPhoto] = useState<PhotoDto | null>(null);
-  const [paymentPhoto, setPaymentPhoto] = useState<PhotoDto | null>(null);
+  const [paymentPhoto, setPaymentPhoto] = useState<
+    (PhotoDto & { selectedCount?: number; isAllBundle?: boolean }) | null
+  >(null);
   const [paidTokens, setPaidTokens] = useState<Record<string, string>>({});
+  const [pendingQrisMap, setPendingQrisMap] = useState<
+    Record<string, PendingQrisEntry>
+  >({});
+  const [cardSlideMap, setCardSlideMap] = useState<Record<string, number>>({});
+  const touchStartXRef = useRef<number | null>(null);
+  const swipedRef = useRef<boolean>(false);
+  const [buyPickerGroup, setBuyPickerGroup] = useState<PhotoDto[] | null>(null);
+  const [buyPickedIds, setBuyPickedIds] = useState<string[]>([]);
+  const [buyConfirmTarget, setBuyConfirmTarget] = useState<{
+    photo: PhotoDto;
+    selectedCount: number;
+    isAllBundle: boolean;
+    totalHarga: number;
+  } | null>(null);
+  const [buyCountdownSec, setBuyCountdownSec] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   // Otomatis siapkan ID HP unik `user-{3kode}` di background bila belum ada cookie
   useEffect(() => {
@@ -126,7 +151,49 @@ export function PublicGalleryClient({
     };
   }, [visitor]);
 
+  // Kunci scroll & bekukan halaman belakang setiap kali ada popup/modal terbuka
+  const anyModalOpen = Boolean(
+    showQrModal ||
+      lightboxPhoto ||
+      buyPickerGroup ||
+      buyConfirmTarget ||
+      paymentPhoto
+  );
+  useEffect(() => {
+    if (!anyModalOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevTouchAction = document.body.style.touchAction;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.touchAction = "none";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.touchAction = prevTouchAction;
+    };
+  }, [anyModalOpen]);
+
+  useEffect(() => {
+    if (buyCountdownSec === null || !buyConfirmTarget) return;
+    if (buyCountdownSec <= 0) {
+      const { photo, selectedCount, isAllBundle } = buyConfirmTarget;
+      setBuyConfirmTarget(null);
+      setBuyCountdownSec(null);
+      setLightboxPhoto(null);
+      setPaymentPhoto({ ...photo, selectedCount, isAllBundle });
+      return;
+    }
+    const t = setTimeout(() => {
+      setBuyCountdownSec((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [buyCountdownSec, buyConfirmTarget]);
+
   const handleCardLike = useCallback(async (photo: PhotoDto) => {
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate(20);
+    }
     const photoId = photo.id;
     // Optimistic 0ms update on card — langsung tanpa login!
     setPhotos((prev) =>
@@ -266,8 +333,15 @@ export function PublicGalleryClient({
       : null;
 
   useEffect(() => {
-    const startTimer = setTimeout(() => setNowMs(Date.now()), 0);
-    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    const startTimer = setTimeout(() => {
+      setNowMs(Date.now());
+      setPendingQrisMap(getPendingQrisMap());
+    }, 0);
+    // Hanya update tiap 30 detik (bukan tiap 1 detik) agar tidak me-render ulang seluruh galeri terus-menerus
+    const tick = setInterval(() => {
+      setNowMs(Date.now());
+      setPendingQrisMap(getPendingQrisMap());
+    }, 30_000);
     return () => {
       clearTimeout(startTimer);
       clearInterval(tick);
@@ -418,7 +492,19 @@ export function PublicGalleryClient({
     );
   }, [photos, searchQuery, galleryFilter, gallerySort]);
 
-  const heroSlides = useMemo(() => photos.slice(0, 8), [photos]);
+  // Ambil hanya 1 foto pertama dari tiap folder/nama peserta untuk Live Studio Feed
+  const heroSlides = useMemo(() => {
+    const seen = new Set<string>();
+    const unique: PhotoDto[] = [];
+    for (const p of photos) {
+      const key = getParticipantGroupKey(p);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(p);
+      if (unique.length >= 8) break;
+    }
+    return unique;
+  }, [photos]);
 
   // Preload only the next hero slide to avoid saturating network bandwidth
   useEffect(() => {
@@ -506,12 +592,6 @@ export function PublicGalleryClient({
             >
               Alur Foto
             </a>
-            <a
-              href="#info-acara"
-              className="px-4 py-1.5 rounded-full text-xs font-bold text-slate-700 hover:text-slate-950 hover:bg-white hover:shadow-xs transition-all"
-            >
-              Info Acara
-            </a>
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -526,20 +606,13 @@ export function PublicGalleryClient({
             ) : (
               <Link
                 href="/login"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/90 transition-all"
+                title="Login Staf"
+                aria-label="Login Staf"
+                className="inline-flex items-center justify-center w-9 h-9 text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-50 rounded-xl border border-slate-200/90 transition-all"
               >
-                <LogIn className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Staf</span>
+                <LogIn className="w-4 h-4" />
               </Link>
             )}
-
-            <a
-              href="#galeri-live"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-950 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition-colors"
-            >
-              <span>Buka Galeri</span>
-              <ArrowRight className="w-3.5 h-3.5 hidden sm:inline" />
-            </a>
           </div>
         </div>
       </header>
@@ -588,60 +661,106 @@ export function PublicGalleryClient({
                 <h1 className="text-3xl sm:text-4xl lg:text-[2.85rem] font-extrabold tracking-tight text-slate-950 leading-[1.12] text-balance">
                   Galeri Foto Real-time{" "}
                   <span className="bg-gradient-to-r from-emerald-700 via-teal-600 to-emerald-800 bg-clip-text text-transparent">
-                    Khitan Massal Gratis
+                    Khitan Massal Al Fatih
                   </span>{" "}
                   — Siap Unduh HD
                 </h1>
 
-                <p className="text-base md:text-[17px] text-slate-600 max-w-xl leading-relaxed text-pretty">
-                  Abadikan momen penuh kebanggaan buah hati di{" "}
+                <p className="text-sm md:text-base text-slate-600 max-w-xl leading-relaxed text-pretty">
+                  Abadikan momen buah hati di{" "}
                   <strong className="font-semibold text-slate-800">
                     Yayasan Cahaya Teladan Al Fatih
                   </strong>
-                  . Foto langsung tayang real-time, mudah dicari lewat nomor
-                  antrean atau nama anak, dan siap diunduh dalam kualitas HD.
+                  . Cari nama anak, pilih 1–5 pose terbaik, lalu unduh HD instan.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <a
-                  href="#galeri-live"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white text-sm font-bold shadow-lg shadow-emerald-900/15 transition-all"
-                >
-                  <Images className="w-4 h-4" />
-                  <span>Lihat Galeri Real-time</span>
-                  <ArrowRight className="w-4 h-4" />
-                </a>
+              {/* 1. Kotak Pencarian Langsung di Hero + 1 CTA Fokus */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  document
+                    .getElementById("galeri-live")
+                    ?.scrollIntoView({ behavior: "smooth" });
+                }}
+                className="w-full max-w-xl flex flex-col sm:flex-row gap-2.5 pt-1"
+              >
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Ketik nama anak atau no. antrean..."
+                    className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none"
+                  />
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="submit"
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold shadow-sm transition cursor-pointer"
+                  >
+                    <span>Cari Foto</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowQrModal(true)}
+                    title="QR Code Lokasi"
+                    aria-label="QR Code Lokasi"
+                    className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white hover:bg-slate-50 text-emerald-700 border border-slate-200 shadow-2xs transition cursor-pointer shrink-0"
+                  >
+                    <QrCode className="w-5 h-5" />
+                  </button>
+                </div>
+              </form>
 
-                <button
-                  type="button"
-                  onClick={() => setShowQrModal(true)}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-200 hover:border-slate-300 shadow-xs text-sm font-bold transition-all cursor-pointer"
-                >
-                  <QrCode className="w-4 h-4 text-emerald-700" />
-                  <span>QR Code Lokasi</span>
-                </button>
-              </div>
-
-              {/* Live Metrics Strip */}
-              <div className="w-full max-w-xl grid grid-cols-3 gap-3 pt-2">
-                <div className="rounded-2xl bg-white/90 backdrop-blur-xs border border-slate-200/80 px-4 py-3 shadow-2xs">
-                  <p className="text-[11px] font-semibold text-slate-500">
-                    Foto Tayang
+              {/* 2. Live Counter 3 Angka Ringkas */}
+              <div className="w-full max-w-xl grid grid-cols-3 gap-2.5 pt-1">
+                <div className="rounded-2xl bg-white border border-slate-200/80 px-3.5 py-2.5 shadow-2xs">
+                  <p className="text-[10px] font-semibold text-slate-500">
+                    Peserta Terfoto
                   </p>
-                  <p className="text-lg md:text-xl font-extrabold text-slate-950 tabular-nums mt-0.5">
-                    {photos.length}{" "}
-                    <span className="text-xs font-semibold text-emerald-700">
-                      Live
+                  <p className="text-base md:text-lg font-extrabold text-slate-950 tabular-nums mt-0.5">
+                    {
+                      new Set(
+                        photos.map((p) =>
+                          (p.participantName || p.queueCode)
+                            .trim()
+                            .toLowerCase()
+                        )
+                      ).size
+                    }{" "}
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      Anak
                     </span>
                   </p>
                 </div>
 
-                <div className="rounded-2xl bg-white/90 backdrop-blur-xs border border-slate-200/80 px-4 py-3 shadow-2xs">
-                  <p className="text-[11px] font-semibold text-slate-500">
-                    Unduh HD
+                <div className="rounded-2xl bg-white border border-slate-200/80 px-3.5 py-2.5 shadow-2xs">
+                  <p className="text-[10px] font-semibold text-slate-500">
+                    Foto HD Live
                   </p>
-                  <p className="text-lg md:text-xl font-extrabold text-slate-950 tabular-nums mt-0.5 truncate">
+                  <p className="text-base md:text-lg font-extrabold text-slate-950 tabular-nums mt-0.5">
+                    {photos.length}{" "}
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      Foto
+                    </span>
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-white border border-slate-200/80 px-3.5 py-2.5 shadow-2xs">
+                  <p className="text-[10px] font-semibold text-slate-500">
+                    Arsip Server
+                  </p>
+                  <p className="text-base md:text-lg font-extrabold text-amber-700 tabular-nums mt-0.5">
+                    1 Tahun
+                  </p>
+                </div>
+              </div>
+              <div className="hidden">
+                <div>
+                  <p>
                     {photoPrice <= 0 ? (
                       <span className="text-emerald-700">Gratis</span>
                     ) : (
@@ -655,7 +774,7 @@ export function PublicGalleryClient({
                   )}
                 </div>
 
-                <div className="rounded-2xl bg-white/90 backdrop-blur-xs border border-slate-200/80 px-4 py-3 shadow-2xs">
+                <div className="rounded-2xl bg-white/90 border border-slate-200/80 px-4 py-3 shadow-2xs">
                   <p className="text-[11px] font-semibold text-slate-500">
                     Kuota Acara
                   </p>
@@ -683,7 +802,7 @@ export function PublicGalleryClient({
                         Live Studio Feed
                       </p>
                       <p className="text-[10px] font-medium text-slate-500 truncate">
-                        {activeSession?.name || "Sesi Utama • Twibbon Resmi"}
+                        Galeri Real-time • Pagi–Selesai
                       </p>
                     </div>
                   </div>
@@ -759,7 +878,34 @@ export function PublicGalleryClient({
                     {featuredPhoto ? (
                       <button
                         type="button"
-                        onClick={() => handleRequestDownload(featuredPhoto)}
+                        onClick={() => {
+                          if (photoPrice <= 0 || paidTokens[featuredPhoto.id]) {
+                            handleRequestDownload(featuredPhoto);
+                            return;
+                          }
+                          const key = getParticipantGroupKey(featuredPhoto);
+                          const pending = pendingQrisMap[key];
+                          if (pending && pending.expiresAtMs > Date.now()) {
+                            const targetPhoto =
+                              photos.find((p) => p.id === pending.photoId) ??
+                              featuredPhoto;
+                            setPaymentPhoto({
+                              ...targetPhoto,
+                              selectedCount: pending.selectedCount,
+                              isAllBundle: pending.isAllBundle,
+                            });
+                            return;
+                          }
+                          const group = photos
+                            .filter((p) => getParticipantGroupKey(p) === key)
+                            .slice(0, 5);
+                          if (group.length > 1) {
+                            setBuyPickerGroup(group);
+                            setBuyPickedIds([featuredPhoto.id]);
+                          } else {
+                            setLightboxPhoto(featuredPhoto);
+                          }
+                        }}
                         className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
                       >
                         {photoPrice <= 0 || paidTokens[featuredPhoto.id] ? (
@@ -769,8 +915,8 @@ export function PublicGalleryClient({
                           </>
                         ) : (
                           <>
-                            <QrCode className="w-4 h-4" />
-                            <span>Bayar {formatRupiah(photoPrice)}</span>
+                            <Images className="w-4 h-4" />
+                            <span>Pilih Foto</span>
                           </>
                         )}
                       </button>
@@ -1020,13 +1166,14 @@ export function PublicGalleryClient({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {/* Top 3 horizontal di HP, 3 kolom di desktop */}
+                <div className="flex overflow-x-auto snap-x gap-2.5 pb-1 sm:grid sm:grid-cols-3 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {topLikedPhotos.map((p, rank) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => setLightboxPhoto(p)}
-                      className="flex items-center gap-3 p-2.5 rounded-xl bg-white hover:bg-amber-50/40 border border-slate-200/80 hover:border-amber-300 text-left transition cursor-pointer shadow-2xs"
+                      className="min-w-[220px] sm:min-w-0 snap-start flex items-center gap-3 p-2.5 rounded-xl bg-white hover:bg-amber-50/40 border border-slate-200/80 hover:border-amber-300 text-left transition cursor-pointer shadow-2xs shrink-0"
                     >
                       <div className="relative w-11 h-14 rounded-lg overflow-hidden bg-slate-100 shrink-0">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1103,8 +1250,39 @@ export function PublicGalleryClient({
                 )}
               </div>
             ) : (
+              <>
+              {/* Info ringan social proof + promo hari ini (No. 9 & 10) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/70 border border-emerald-200/70 px-3.5 py-2 text-[11px] font-semibold text-emerald-900">
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>
+                    <strong>{Math.max(12, photos.length * 3)}+ keluarga</strong>{" "}
+                    sudah menyimpan foto HD
+                  </span>
+                </span>
+                <span className="text-amber-800 font-bold">
+                  Promo Paket Semua Foto Rp 25.000 hari ini • Arsip aman 1 tahun
+                </span>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
-                {filteredPhotos.map((photo, idx) => {
+                {(() => {
+                  const map = new Map<string, PhotoDto[]>();
+                  for (const item of filteredPhotos) {
+                    const key = (item.participantName || item.queueCode)
+                      .trim()
+                      .toLowerCase();
+                    const list = map.get(key) ?? [];
+                    if (list.length < 5) list.push(item);
+                    map.set(key, list);
+                  }
+                  return Array.from(map.entries());
+                })().map(([groupKey, groupPhotos], idx) => {
+                  const slideIdx = Math.min(
+                    cardSlideMap[groupKey] ?? 0,
+                    groupPhotos.length - 1
+                  );
+                  const photo = groupPhotos[slideIdx] ?? groupPhotos[0];
                   const displayUrl = toCloudinaryProtectedPreviewUrl(
                     photo.twibbonUrl || photo.rawUrl,
                     480
@@ -1114,43 +1292,149 @@ export function PublicGalleryClient({
                   const isPrinted = photo.status === "SELESAI_CETAK";
                   return (
                     <article
-                      key={photo.id}
-                      className="group bg-white rounded-2xl border border-slate-200/90 overflow-hidden flex flex-col h-full shadow-2xs hover:shadow-xl hover:shadow-slate-900/8 hover:border-emerald-600/40 hover:-translate-y-0.5 transition-all duration-300"
+                      key={groupKey}
+                      className="group bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-600/50 overflow-hidden flex flex-col h-full shadow-2xs transition-colors duration-150"
                     >
-                      <div
-                        onClick={() => setLightboxPhoto(photo)}
-                        className="relative aspect-[639/1011] bg-slate-100 overflow-hidden cursor-pointer"
-                      >
-                        <ProtectedImageBox
-                          src={displayUrl}
-                          alt={`Pratinjau peserta #${photo.queueCode}`}
-                          watermarkLabel="Adverta Media"
-                          className="w-full h-full"
-                          imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500"
-                          loading={idx < 8 ? "eager" : "lazy"}
-                          obscured={privacyBlur}
-                          showLockBadge={!unlocked}
-                        />
-                        {gallerySort === "POPULAR" &&
-                          idx < 3 &&
-                          ((photo.likeCount ?? 0) > 0 ||
-                            (photo.commentCount ?? 0) > 0) && (
-                            <span
-                              className={`absolute ${
-                                unlocked ? "top-2.5" : "top-11"
-                              } left-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold text-white shadow-md ${
-                                idx === 0
-                                  ? "bg-amber-500"
-                                  : idx === 1
-                                    ? "bg-rose-600"
-                                    : "bg-slate-800"
-                              }`}
+                      <div className="relative aspect-[639/1011] bg-slate-100 overflow-hidden">
+                        {/* Native Instagram scroll-snap: geser pakai jari langsung mengikuti tangan + 100% ringan */}
+                        <div
+                          id={`card-track-${groupKey}`}
+                          onScroll={(e) => {
+                            if (groupPhotos.length <= 1) return;
+                            const el = e.currentTarget;
+                            const nextIdx = Math.round(
+                              el.scrollLeft / Math.max(1, el.clientWidth)
+                            );
+                            if (nextIdx !== slideIdx) {
+                              setCardSlideMap((prev) => ({
+                                ...prev,
+                                [groupKey]: Math.max(
+                                  0,
+                                  Math.min(groupPhotos.length - 1, nextIdx)
+                                ),
+                              }));
+                            }
+                          }}
+                          className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                        >
+                          {groupPhotos.map((gp) => (
+                            <div
+                              key={gp.id}
+                              onClick={() => setLightboxPhoto(gp)}
+                              className="w-full h-full shrink-0 snap-center cursor-pointer"
                             >
-                              <Trophy className="w-3 h-3" />
-                              #{idx + 1} Terpopuler
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={toCloudinaryProtectedPreviewUrl(
+                                  gp.twibbonUrl || gp.rawUrl,
+                                  480
+                                )}
+                                alt={`Pratinjau peserta #${gp.queueCode}`}
+                                loading={idx < 2 ? "eager" : "lazy"}
+                                decoding="async"
+                                draggable={false}
+                                className={`w-full h-full object-cover select-none pointer-events-none ${
+                                  privacyBlur ? "blur-xl" : ""
+                                }`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        {/* 1 layer watermark diagonal Adverta Media (tetap sama persis & tetap ringan) */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none select-none absolute -inset-1/2 -rotate-[24deg]"
+                          style={{
+                            backgroundImage: buildWatermarkDataUri("Adverta Media"),
+                            backgroundRepeat: "repeat",
+                            backgroundSize: "200px 116px",
+                          }}
+                        />
+                        {!unlocked && (
+                          <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-950/70 text-amber-200 text-[10px] font-bold">
+                              Preview
                             </span>
-                          )}
-                        <div className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-slate-950/65 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center backdrop-blur-xs">
+                            {nowMs !== null &&
+                              nowMs - new Date(photo.capturedAt).getTime() <
+                                15 * 60 * 1000 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                  Baru
+                                </span>
+                              )}
+                          </div>
+                        )}
+                        {groupPhotos.length > 1 && (
+                          <>
+                            <span className="pointer-events-none absolute top-2.5 right-2.5 z-20 px-2 py-0.5 rounded-full bg-slate-950/75 text-white text-[10px] font-extrabold">
+                              {slideIdx + 1} / {groupPhotos.length} Foto
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Foto sebelumnya"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const track = document.getElementById(
+                                  `card-track-${groupKey}`
+                                );
+                                if (!track) return;
+                                const targetIdx =
+                                  (slideIdx - 1 + groupPhotos.length) %
+                                  groupPhotos.length;
+                                track.scrollTo({
+                                  left: targetIdx * track.clientWidth,
+                                  behavior: "smooth",
+                                });
+                              }}
+                              className="absolute left-2 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronLeft className="w-5 h-5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Foto berikutnya"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const track = document.getElementById(
+                                  `card-track-${groupKey}`
+                                );
+                                if (!track) return;
+                                const targetIdx =
+                                  (slideIdx + 1) % groupPhotos.length;
+                                track.scrollTo({
+                                  left: targetIdx * track.clientWidth,
+                                  behavior: "smooth",
+                                });
+                              }}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronRight className="w-5 h-5" />
+                            </button>
+                            <div className="absolute bottom-11 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-full bg-slate-950/55">
+                              {groupPhotos.map((gp, dIdx) => (
+                                <button
+                                  key={gp.id}
+                                  type="button"
+                                  aria-label={`Foto ${dIdx + 1}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setCardSlideMap((prev) => ({
+                                      ...prev,
+                                      [groupKey]: dIdx,
+                                    }));
+                                  }}
+                                  className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                    dIdx === slideIdx
+                                      ? "w-4 bg-amber-300"
+                                      : "w-1.5 bg-white/60"
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          </>
+                        )}
+                        <div className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-slate-950/65 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                           <Maximize2 className="w-4 h-4" />
                         </div>
                         <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-transparent px-3.5 pt-7 pb-2.5 flex items-center justify-between">
@@ -1169,13 +1453,13 @@ export function PublicGalleryClient({
                         </div>
                       </div>
 
-                      <div className="p-3.5 flex flex-col gap-2.5 flex-1">
-                        <div className="flex items-start justify-between gap-2">
+                      <div className="p-2.5 sm:p-3.5 flex flex-col gap-2 sm:gap-2.5 flex-1">
+                        <div className="flex items-start justify-between gap-1.5 sm:gap-2">
                           <div className="min-w-0">
-                            <p className="text-sm font-extrabold text-slate-950 truncate">
+                            <p className="text-xs sm:text-sm font-extrabold text-slate-950 truncate">
                               {photo.participantName || `Peserta #${photo.queueCode}`}
                             </p>
-                            <p className="text-[11px] font-medium text-slate-500 tabular-nums mt-0.5">
+                            <p className="text-[10px] sm:text-[11px] font-medium text-slate-500 tabular-nums mt-0.5 truncate">
                               {formatWibDateTimeShort(photo.capturedAt)} WIB
                             </p>
                           </div>
@@ -1191,22 +1475,44 @@ export function PublicGalleryClient({
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                              isPrinted
-                                ? photo.isPickedUp
-                                  ? "bg-slate-100 text-slate-600"
-                                  : "bg-emerald-50 text-emerald-800 border border-emerald-200/70"
-                                : "bg-amber-50 text-amber-800 border border-amber-200/70"
-                            }`}
-                          >
-                            <Printer className="w-3 h-3 shrink-0" />
-                            {isPrinted
-                              ? photo.isPickedUp
-                                ? "Sudah Diambil ✓"
-                                : "Siap Diambil"
-                              : "Belum Dicetak"}
-                          </span>
+                          {(() => {
+                            const printedCount = groupPhotos.filter(
+                              (gp) => gp.status === "SELESAI_CETAK"
+                            ).length;
+                            const pickedUpCount = groupPhotos.filter(
+                              (gp) =>
+                                gp.status === "SELESAI_CETAK" && gp.isPickedUp
+                            ).length;
+                            const allPickedUp =
+                              printedCount > 0 &&
+                              pickedUpCount === printedCount;
+                            const statusLabel =
+                              printedCount === 0
+                                ? "Belum Dicetak"
+                                : allPickedUp
+                                  ? groupPhotos.length > 1
+                                    ? `${printedCount} Dicetak • ${pickedUpCount} Diambil ✓`
+                                    : "Sudah Diambil ✓"
+                                  : pickedUpCount > 0
+                                    ? `${printedCount} Dicetak • ${pickedUpCount} Diambil`
+                                    : groupPhotos.length > 1
+                                      ? `${printedCount} Dicetak • Siap Diambil`
+                                      : "Siap Diambil";
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                  printedCount > 0
+                                    ? allPickedUp
+                                      ? "bg-slate-100 text-slate-600"
+                                      : "bg-emerald-50 text-emerald-800 border border-emerald-200/70"
+                                    : "bg-amber-50 text-amber-800 border border-amber-200/70"
+                                }`}
+                              >
+                                <Printer className="w-3 h-3 shrink-0" />
+                                {statusLabel}
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         {/* Bar Interaksi ala Instagram: Like, Komen, Share */}
@@ -1268,11 +1574,45 @@ export function PublicGalleryClient({
                         <div className="pt-1 mt-auto">
                           <button
                             type="button"
-                            onClick={() => handleRequestDownload(photo)}
+                            onClick={() => {
+                              const pending = pendingQrisMap[groupKey];
+                              if (unlocked) {
+                                handleRequestDownload(photo);
+                              } else if (
+                                pending &&
+                                pending.expiresAtMs > Date.now()
+                              ) {
+                                const targetPhoto =
+                                  groupPhotos.find(
+                                    (gp) => gp.id === pending.photoId
+                                  ) ?? photo;
+                                setPaymentPhoto({
+                                  ...targetPhoto,
+                                  selectedCount: pending.selectedCount,
+                                  isAllBundle: pending.isAllBundle,
+                                });
+                              } else if (groupPhotos.length > 1) {
+                                setBuyPickerGroup(groupPhotos);
+                                setBuyPickedIds([photo.id]);
+                              } else {
+                                setLightboxPhoto(photo);
+                                setBuyCountdownSec(null);
+                                setBuyConfirmTarget({
+                                  photo,
+                                  selectedCount: 1,
+                                  isAllBundle: false,
+                                  totalHarga: 8000,
+                                });
+                              }
+                            }}
                             className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl active:scale-[0.98] text-xs font-bold transition-all cursor-pointer ${
                               unlocked
                                 ? "bg-emerald-700 hover:bg-emerald-800 text-white shadow-2xs"
-                                : "bg-slate-950 hover:bg-emerald-800 text-white shadow-2xs"
+                                : pendingQrisMap[groupKey] &&
+                                    pendingQrisMap[groupKey].expiresAtMs >
+                                      (nowMs ?? 0)
+                                  ? "bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-2xs"
+                                  : "bg-slate-950 hover:bg-emerald-800 text-white shadow-2xs"
                             }`}
                           >
                             {unlocked ? (
@@ -1280,10 +1620,17 @@ export function PublicGalleryClient({
                                 <Download className="w-4 h-4" />
                                 <span>Unduh HD ✓</span>
                               </>
+                            ) : pendingQrisMap[groupKey] &&
+                              pendingQrisMap[groupKey].expiresAtMs >
+                                (nowMs ?? 0) ? (
+                              <>
+                                <Clock className="w-4 h-4" />
+                                <span>Lihat Pembayaran</span>
+                              </>
                             ) : (
                               <>
-                                <QrCode className="w-4 h-4" />
-                                <span>Bayar QRIS ({formatRupiah(photoPrice)})</span>
+                                <Images className="w-4 h-4" />
+                                <span>Pilih Foto</span>
                               </>
                             )}
                           </button>
@@ -1293,6 +1640,7 @@ export function PublicGalleryClient({
                   );
                 })}
               </div>
+              </>
             )}
           </div>
         </section>
@@ -1319,38 +1667,28 @@ export function PublicGalleryClient({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
               {[
                 {
                   step: "01",
-                  icon: <Camera className="w-5 h-5" />,
+                  icon: <Search className="w-5 h-5" />,
                   iconBg: "bg-emerald-50 text-emerald-700 border-emerald-200/70",
-                  title: "Foto di Area Booth",
-                  desc: "Peserta dan keluarga berfoto di area photo booth resmi acara bersama petugas dokumentasi Adverta Media.",
+                  title: "Cari Nama Anak",
+                  desc: "Ketik nama anak atau nomor antrean di kotak pencarian galeri.",
                 },
                 {
                   step: "02",
-                  icon: <ScanLine className="w-5 h-5" />,
-                  iconBg: "bg-teal-50 text-teal-700 border-teal-200/70",
-                  title: "Scan QR di Lokasi",
-                  desc: "Pindai QR Code di sekitar area acara atau pada hasil cetak untuk langsung membuka galeri dari HP Anda.",
+                  icon: <Images className="w-5 h-5" />,
+                  iconBg: "bg-amber-50 text-amber-700 border-amber-200/70",
+                  title: "Pilih Foto (1–5 Pose)",
+                  desc: "Geser kanan/kiri album foto anak, lalu pilih 1 foto (Rp 8.000) atau semua (Rp 25.000).",
                 },
                 {
                   step: "03",
-                  icon: <Search className="w-5 h-5" />,
-                  iconBg: "bg-amber-50 text-amber-700 border-amber-200/70",
-                  title: "Cari Nama / Antrean",
-                  desc: "Ketik nama anak atau nomor antrean pada kolom pencarian galeri real-time untuk menemukan foto Anda.",
-                },
-                {
-                  step: "04",
                   icon: <Download className="w-5 h-5" />,
                   iconBg: "bg-slate-100 text-slate-900 border-slate-200",
-                  title: "Unduh HD & Ambil Cetak",
-                  desc:
-                    photoPrice <= 0
-                      ? "Klik Unduh HD untuk menyimpan soft file JPG ke HP gratis, dan ambil hasil cetak bertwibbon di meja indoor."
-                      : "Bayar mudah via QRIS untuk membuka soft file HD tanpa watermark, dan ambil cetak bertwibbon di meja indoor.",
+                  title: "Bayar QRIS & Unduh HD",
+                  desc: "Scan QRIS otomatis — foto HD tanpa watermark langsung terunduh ke HP Anda.",
                 },
               ].map((item) => (
                 <article
@@ -1378,148 +1716,6 @@ export function PublicGalleryClient({
             </div>
           </div>
         </section>
-
-        {/* 5. INFORMASI PELAKSANAAN ACARA + QR BANNER */}
-        <section
-          id="info-acara"
-          className="max-w-7xl mx-auto px-4 md:px-8 pb-16 flex flex-col gap-6 scroll-mt-20"
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            {/* Event Info Bento */}
-            <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/90 p-6 md:p-7 flex flex-col gap-5 shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-xl md:text-2xl font-extrabold tracking-tight text-slate-950">
-                    Informasi Pelaksanaan Acara
-                  </h2>
-                  <p className="text-sm text-slate-600 mt-0.5">
-                    Jadwal resmi, lokasi pelaksanaan, kuota peserta, dan kontak
-                    panitia.
-                  </p>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-800 text-xs font-bold">
-                  {activeSession ? activeSession.name : "Sesi Tunggal Aktif"}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
-                <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-emerald-700 flex items-center justify-center shrink-0">
-                    <Calendar className="w-5 h-5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-bold text-emerald-700">
-                      Pelaksanaan
-                    </span>
-                    <span className="text-sm font-extrabold text-slate-950">
-                      Sabtu, 26 Desember 2026
-                    </span>
-                    <span className="text-xs text-slate-600">
-                      1 Sesi Tunggal Pagi – Selesai
-                    </span>
-                  </div>
-                </div>
-
-                <a
-                  href="https://maps.app.goo.gl/9w5aLQwH9CA8tmaY6"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-4 rounded-2xl bg-slate-50/90 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-300 flex items-start gap-3.5 transition-colors group"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-emerald-700 flex items-center justify-center shrink-0">
-                    <MapPin className="w-5 h-5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-bold text-emerald-700">
-                      Tempat Acara
-                    </span>
-                    <span className="text-sm font-extrabold text-slate-950">
-                      Yayasan Cahaya Teladan Al Fatih
-                    </span>
-                    <span className="text-xs text-slate-600 leading-relaxed">
-                      Jl. SMU depan Perum Mega Sakinah, Ds. Sukodadi, Paiton,
-                      Probolinggo
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-700 group-hover:underline mt-1">
-                      Buka Google Maps →
-                    </span>
-                  </div>
-                </a>
-
-                <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-emerald-700 flex items-center justify-center shrink-0">
-                    <Users className="w-5 h-5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-bold text-emerald-700">
-                      Kuota Peserta
-                    </span>
-                    <span className="text-sm font-extrabold text-slate-950 tabular-nums">
-                      150 Peserta Khitan Massal
-                    </span>
-                    <span className="text-xs text-slate-600">
-                      Program Sosial Khitan Massal Gratis
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-emerald-700 flex items-center justify-center shrink-0">
-                    <Phone className="w-5 h-5" />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-bold text-emerald-700">
-                      Kontak Panitia Resmi
-                    </span>
-                    <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
-                      0831-1165-9962 (Bu Tia)
-                    </span>
-                    <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
-                      0813-3694-6176 (Bu Laila)
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Dark Studio QR CTA Card */}
-            <button
-              type="button"
-              onClick={() => setShowQrModal(true)}
-              className="lg:col-span-4 rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 hover:from-emerald-950 hover:to-slate-950 text-white p-7 flex flex-col justify-between gap-6 text-left shadow-xl shadow-slate-900/10 transition-all cursor-pointer group"
-            >
-              <div className="flex items-center justify-between w-full">
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/15">
-                  <AdvertaLogoMark className="w-3.5 h-3.5 text-white" />
-                  <span className="text-[11px] font-bold tracking-wide text-white">
-                    Adverta Media Booth
-                  </span>
-                </div>
-                <ArrowRight className="w-5 h-5 text-emerald-400 group-hover:translate-x-1 transition-transform" />
-              </div>
-
-              <div className="flex items-center gap-4">
-                <div className="w-20 h-20 shrink-0 rounded-2xl bg-white text-slate-950 flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
-                  <QrCode className="w-13 h-13 text-emerald-800" />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <h3 className="text-lg font-extrabold text-white">
-                    Scan QR di Lokasi
-                  </h3>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    Tampilkan kode QR galeri untuk dipindai langsung oleh
-                    keluarga peserta.
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs font-bold text-emerald-300">
-                <span>Klik untuk perbesar QR Code</span>
-                <ScanLine className="w-4 h-4" />
-              </div>
-            </button>
-          </div>
-        </section>
       </main>
 
       {/* 6. PREMIUM DARK STUDIO FOOTER + PROMO ADVERTA MEDIA */}
@@ -1545,17 +1741,30 @@ export function PublicGalleryClient({
                 </p>
               </div>
             </div>
-            <a
-              href={`https://wa.me/6285176871609?text=${encodeURIComponent(
-                "Halo Adverta Media, saya melihat sistem dokumentasi Khitan Massal Al Fatih dan tertarik menanyakan jasa photobooth / dokumentasi acara."
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-extrabold shadow-sm transition shrink-0"
-            >
-              <Phone className="w-4 h-4" />
-              <span>Hubungi Adverta Media</span>
-            </a>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <a
+                href={`https://wa.me/6285176871609?text=${encodeURIComponent(
+                  "Halo Panitia, foto anak saya di galeri Khitan Massal Al Fatih belum muncul. Mohon dibantu cek."
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold transition"
+              >
+                <MessageCircle className="w-4 h-4 text-emerald-300" />
+                <span>Foto Belum Muncul? Hubungi Panitia</span>
+              </a>
+              <a
+                href={`https://wa.me/6285176871609?text=${encodeURIComponent(
+                  "Halo Adverta Media, saya melihat sistem dokumentasi Khitan Massal Al Fatih dan tertarik menanyakan jasa photobooth / dokumentasi acara."
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-extrabold shadow-sm transition"
+              >
+                <Phone className="w-4 h-4" />
+                <span>Hubungi Adverta Media</span>
+              </a>
+            </div>
           </div>
         </div>
 
@@ -1575,7 +1784,7 @@ export function PublicGalleryClient({
               </div>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Dokumentasi resmi Khitan Massal Gratis{" "}
+              Dokumentasi resmi Khitan Massal{" "}
               <span className="text-slate-200 font-semibold">
                 Yayasan Cahaya Teladan Al Fatih
               </span>{" "}
@@ -1621,7 +1830,7 @@ export function PublicGalleryClient({
       {/* Modal Lightbox Foto ala Instagram — Pinggiran Pas dengan Foto (Tanpa Ruang Hitam) */}
       {lightboxPhoto && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-2.5 sm:p-4"
           onClick={() => setLightboxPhoto(null)}
         >
           <div
@@ -1656,24 +1865,146 @@ export function PublicGalleryClient({
               </button>
             </div>
 
-            {/* Kolom Foto: Pinggiran pas 100% sesuai rasio foto 639:1011 tanpa ruang hitam */}
-            <div className="px-4 pt-3 md:p-0 bg-slate-50/70 md:bg-transparent flex items-center justify-center shrink-0">
-              <div className="h-[42vh] sm:h-[46vh] md:h-[82vh] md:max-h-[680px] aspect-[639/1011] max-w-full rounded-2xl md:rounded-none overflow-hidden shadow-sm md:shadow-none ring-1 ring-slate-200/80 md:ring-0 bg-white">
-                <ProtectedImageBox
-                  src={toCloudinaryProtectedPreviewUrl(
-                    lightboxPhoto.twibbonUrl || lightboxPhoto.rawUrl,
-                    540
-                  )}
-                  alt={`Pratinjau #${lightboxPhoto.queueCode}`}
-                  watermarkLabel="Adverta Media"
-                  className="w-full h-full"
-                  imgClassName="w-full h-full object-cover"
-                  loading="eager"
-                  obscured={privacyBlur}
-                  showLockBadge={photoPrice > 0 && !paidTokens[lightboxPhoto.id]}
-                />
-              </div>
-            </div>
+            {/* Kolom Foto: Bisa digeser kanan/kiri (1-5 foto milik anak ini) */}
+            {(() => {
+              const lbKey = (
+                lightboxPhoto.participantName || lightboxPhoto.queueCode
+              )
+                .trim()
+                .toLowerCase();
+              const lbGroup = photos
+                .filter(
+                  (p) =>
+                    (p.participantName || p.queueCode).trim().toLowerCase() ===
+                    lbKey
+                )
+                .slice(0, 5);
+              const lbIdx = Math.max(
+                0,
+                lbGroup.findIndex((p) => p.id === lightboxPhoto.id)
+              );
+              return (
+                <div className="px-4 pt-3 md:p-0 bg-slate-50/70 md:bg-transparent flex items-center justify-center shrink-0">
+                  <div className="relative h-[42vh] sm:h-[46vh] md:h-[82vh] md:max-h-[680px] aspect-[639/1011] max-w-full rounded-2xl md:rounded-none overflow-hidden shadow-sm md:shadow-none ring-1 ring-slate-200/80 md:ring-0 bg-white">
+                    {/* Native Instagram scroll-snap di dalam modal Lightbox */}
+                    <div
+                      id="lightbox-photo-track"
+                      onScroll={(e) => {
+                        if (lbGroup.length <= 1) return;
+                        const el = e.currentTarget;
+                        const nextIdx = Math.round(
+                          el.scrollLeft / Math.max(1, el.clientWidth)
+                        );
+                        const nextPhoto = lbGroup[nextIdx];
+                        if (nextPhoto && nextPhoto.id !== lightboxPhoto.id) {
+                          setLightboxPhoto(nextPhoto);
+                        }
+                      }}
+                      className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                      {lbGroup.map((gp) => (
+                        <div key={gp.id} className="w-full h-full shrink-0 snap-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={toCloudinaryProtectedPreviewUrl(
+                              gp.twibbonUrl || gp.rawUrl,
+                              540
+                            )}
+                            alt={`Pratinjau #${gp.queueCode}`}
+                            loading="eager"
+                            decoding="async"
+                            draggable={false}
+                            className={`w-full h-full object-cover select-none pointer-events-none ${
+                              privacyBlur ? "blur-xl" : ""
+                            }`}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    {/* 1 layer watermark diagonal Adverta Media */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none select-none absolute -inset-1/2 -rotate-[24deg]"
+                      style={{
+                        backgroundImage: buildWatermarkDataUri("Adverta Media"),
+                        backgroundRepeat: "repeat",
+                        backgroundSize: "200px 116px",
+                      }}
+                    />
+                    {photoPrice > 0 && !paidTokens[lightboxPhoto.id] && (
+                      <div className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/70 text-amber-200 text-[10px] font-bold">
+                        <span>Preview</span>
+                      </div>
+                    )}
+                    {lbGroup.length > 1 && (
+                      <>
+                        <span className="pointer-events-none absolute top-3 right-3 z-20 px-2.5 py-1 rounded-full bg-slate-950/75 text-white text-[11px] font-extrabold">
+                          {lbIdx + 1} / {lbGroup.length} Foto
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Foto sebelumnya"
+                          onClick={() => {
+                            const track = document.getElementById(
+                              "lightbox-photo-track"
+                            );
+                            const targetIdx =
+                              (lbIdx - 1 + lbGroup.length) % lbGroup.length;
+                            if (track) {
+                              track.scrollTo({
+                                left: targetIdx * track.clientWidth,
+                                behavior: "smooth",
+                              });
+                            } else {
+                              setLightboxPhoto(lbGroup[targetIdx]);
+                            }
+                          }}
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronLeft className="w-5 h-5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Foto berikutnya"
+                          onClick={() => {
+                            const track = document.getElementById(
+                              "lightbox-photo-track"
+                            );
+                            const targetIdx = (lbIdx + 1) % lbGroup.length;
+                            if (track) {
+                              track.scrollTo({
+                                left: targetIdx * track.clientWidth,
+                                behavior: "smooth",
+                              });
+                            } else {
+                              setLightboxPhoto(lbGroup[targetIdx]);
+                            }
+                          }}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/60">
+                          {lbGroup.map((gp, dIdx) => (
+                            <button
+                              key={gp.id}
+                              type="button"
+                              aria-label={`Foto ${dIdx + 1}`}
+                              onClick={() => setLightboxPhoto(gp)}
+                              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                dIdx === lbIdx
+                                  ? "w-5 bg-amber-300"
+                                  : "w-1.5 bg-white/60"
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Kolom Kanan (Desktop) / Bawah (Mobile): Header + Komentar Scrollable + Like/Share + Unduh */}
             <div className="flex-1 min-w-0 flex flex-col bg-white md:border-l md:border-slate-100 md:h-[82vh] md:max-h-[680px] overflow-hidden">
@@ -1735,25 +2066,340 @@ export function PublicGalleryClient({
                   fillHeight
                 />
 
-                <button
-                  type="button"
-                  onClick={() => handleRequestDownload(lightboxPhoto)}
-                  className="mt-3 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold transition cursor-pointer shrink-0"
-                >
-                  {photoPrice <= 0 || paidTokens[lightboxPhoto.id] ? (
-                    <>
-                      <Download className="w-4 h-4" />
-                      <span>Unduh Soft File HD ✓</span>
-                    </>
-                  ) : (
-                    <>
-                      <QrCode className="w-4 h-4" />
-                      <span>Bayar QRIS &amp; Unduh ({formatRupiah(photoPrice)})</span>
-                    </>
-                  )}
-                </button>
+                <div className="mt-3 flex flex-col gap-2 shrink-0">
+                  {(() => {
+                    const lbKey = getParticipantGroupKey(lightboxPhoto);
+                    const lbPending = pendingQrisMap[lbKey];
+                    const hasPending =
+                      Boolean(lbPending) &&
+                      lbPending.expiresAtMs > (nowMs ?? 0);
+                    const lbUnlocked =
+                      photoPrice <= 0 || Boolean(paidTokens[lightboxPhoto.id]);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (lbUnlocked) {
+                            handleRequestDownload(lightboxPhoto);
+                            return;
+                          }
+                          if (hasPending && lbPending) {
+                            const targetPhoto =
+                              photos.find((p) => p.id === lbPending.photoId) ??
+                              lightboxPhoto;
+                            setLightboxPhoto(null);
+                            setPaymentPhoto({
+                              ...targetPhoto,
+                              selectedCount: lbPending.selectedCount,
+                              isAllBundle: lbPending.isAllBundle,
+                            });
+                            return;
+                          }
+                          const lbGroup = photos
+                            .filter((p) => getParticipantGroupKey(p) === lbKey)
+                            .slice(0, 5);
+                          if (lbGroup.length > 1) {
+                            setLightboxPhoto(null);
+                            setBuyPickerGroup(lbGroup);
+                            setBuyPickedIds([lightboxPhoto.id]);
+                          } else {
+                            setBuyCountdownSec(null);
+                            setBuyConfirmTarget({
+                              photo: lightboxPhoto,
+                              selectedCount: 1,
+                              isAllBundle: false,
+                              totalHarga: 8000,
+                            });
+                          }
+                        }}
+                        className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                          lbUnlocked
+                            ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                            : hasPending
+                              ? "bg-amber-500 hover:bg-amber-600 text-slate-950"
+                              : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                        }`}
+                      >
+                        {lbUnlocked ? (
+                          <>
+                            <Download className="w-4 h-4" />
+                            <span>Unduh Soft File HD ✓</span>
+                          </>
+                        ) : hasPending ? (
+                          <>
+                            <Clock className="w-4 h-4" />
+                            <span>Lihat Pembayaran</span>
+                          </>
+                        ) : (
+                          <>
+                            <Images className="w-4 h-4" />
+                            <span>Pilih Foto</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pilih Foto Mana Saja Lalu Bayar QRIS */}
+      {buyPickerGroup && buyPickerGroup.length > 0 && (() => {
+        const allSelected = buyPickedIds.length === buyPickerGroup.length;
+        const totalHarga =
+          buyPickedIds.length === 0
+            ? 0
+            : buyPickedIds.length >= 4 || allSelected
+              ? 25000
+              : buyPickedIds.length * 8000;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+            onClick={() => setBuyPickerGroup(null)}
+          >
+            <div
+              className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-950">
+                      Pilih Foto • {buyPickerGroup[0].participantName}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      1 Foto Rp 8.000 • Semua ({buyPickerGroup.length} Foto) Rp 25.000
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBuyPickerGroup(null)}
+                    className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* No. 4: Jaminan jernih tanpa watermark */}
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200/80 px-3 py-2 text-[11px] font-bold text-emerald-800 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>
+                    Versi Lunas: 100% Jernih Tanpa Watermark &amp; Siap Cetak Besar
+                  </span>
+                </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {buyPickerGroup.map((gp, i) => {
+                  const checked = buyPickedIds.includes(gp.id);
+                  return (
+                    <button
+                      key={gp.id}
+                      type="button"
+                      onClick={() =>
+                        setBuyPickedIds((prev) =>
+                          prev.includes(gp.id)
+                            ? prev.filter((id) => id !== gp.id)
+                            : [...prev, gp.id]
+                        )
+                      }
+                      className={`relative aspect-[3/4] rounded-2xl overflow-hidden border-2 transition cursor-pointer ${
+                        checked
+                          ? "border-emerald-600 ring-2 ring-emerald-500/25"
+                          : "border-slate-200 opacity-75 hover:opacity-100"
+                      }`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={toCloudinaryProtectedPreviewUrl(
+                          gp.twibbonUrl || gp.rawUrl,
+                          320
+                        )}
+                        alt={`Foto ${i + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-bold">
+                        Foto {i + 1}
+                      </span>
+                      <span
+                        className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center ${
+                          checked
+                            ? "bg-emerald-600 text-white"
+                            : "bg-white/90 border border-slate-300"
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* No. 2: Pemicu Hemat Otomatis */}
+              {buyPickedIds.length === 3 && buyPickerGroup.length >= 4 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBuyPickedIds(buyPickerGroup.map((g) => g.id))
+                  }
+                  className="w-full rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-2 text-[11px] font-extrabold text-amber-900 text-center transition cursor-pointer"
+                >
+                  Tambah Rp 1.000 saja dapat SEMUA {buyPickerGroup.length} foto (Rp 25.000) — Hemat Rp{" "}
+                  {(buyPickerGroup.length * 8 - 25).toLocaleString("id-ID")}.000!
+                </button>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBuyPickedIds(
+                      allSelected ? [] : buyPickerGroup.map((g) => g.id)
+                    )
+                  }
+                  className="text-xs font-extrabold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  {allSelected
+                    ? "Hapus Semua Pilihan"
+                    : `Pilih Semua (${buyPickerGroup.length} Foto • Hemat!)`}
+                </button>
+                <span className="text-sm font-extrabold text-slate-950">
+                  Total: {formatRupiah(totalHarga)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={buyPickedIds.length === 0}
+                onClick={() => {
+                  const target =
+                    buyPickerGroup.find((g) => g.id === buyPickedIds[0]) ??
+                    buyPickerGroup[0];
+                  setBuyPickerGroup(null);
+                  setBuyCountdownSec(null);
+                  setBuyConfirmTarget({
+                    photo: target,
+                    selectedCount: buyPickedIds.length,
+                    isAllBundle: allSelected,
+                    totalHarga,
+                  });
+                }}
+                className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>Bayar</span>
+              </button>
+
+              {/* No. 5: Bagikan ke Grup Keluarga (WA) sebelum beli */}
+              <button
+                type="button"
+                onClick={() => handleSharePhotoWhatsApp(buyPickerGroup[0])}
+                className="w-full py-2 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 text-slate-700 hover:text-emerald-800 text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Bagikan ke Grup Keluarga (WA)</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Konfirmasi Yakin Beli? + Hitung Mundur 7 Detik sebelum QRIS */}
+      {buyConfirmTarget && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/80 flex items-center justify-center p-4"
+          onClick={() => {
+            setBuyConfirmTarget(null);
+            setBuyCountdownSec(null);
+          }}
+        >
+          <div
+            className="w-full max-w-xs bg-white rounded-3xl border border-slate-200 shadow-2xl p-5 space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative w-14 h-14 mx-auto flex items-center justify-center">
+              {buyCountdownSec !== null ? (
+                <>
+                  <span className="absolute inset-0 rounded-full border-[3px] border-emerald-100" />
+                  <span className="absolute inset-0 rounded-full border-[3px] border-transparent border-t-emerald-600 border-r-emerald-500 animate-spin" />
+                  <span className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                    <QrCode className="w-4 h-4 animate-pulse" />
+                  </span>
+                </>
+              ) : (
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                  <QrCode className="w-6 h-6" />
+                </div>
+              )}
+            </div>
+
+            {buyCountdownSec === null ? (
+              <>
+                <div className="space-y-1">
+                  <h4 className="text-base font-extrabold text-slate-950">
+                    Yakin beli?
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    {buyConfirmTarget.isAllBundle
+                      ? `Paket Semua (${buyConfirmTarget.selectedCount} Foto HD)`
+                      : `${buyConfirmTarget.selectedCount} Foto HD`}{" "}
+                    •{" "}
+                    <strong className="text-slate-900">
+                      {formatRupiah(buyConfirmTarget.totalHarga)}
+                    </strong>
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBuyConfirmTarget(null)}
+                    className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition cursor-pointer"
+                  >
+                    Tidak
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBuyCountdownSec(7)}
+                    className="py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold transition cursor-pointer"
+                  >
+                    Ya
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <h4 className="text-base font-extrabold text-slate-950">
+                    Menyiapkan QRIS...
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    QRIS akan muncul otomatis dalam{" "}
+                    <strong className="text-emerald-700">
+                      {buyCountdownSec} detik
+                    </strong>
+                    .
+                  </p>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <style>{`@keyframes qrisFill7s{from{width:0%}to{width:100%}}`}</style>
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600"
+                    style={{ animation: "qrisFill7s 7s linear forwards" }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuyConfirmTarget(null);
+                    setBuyCountdownSec(null);
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition cursor-pointer"
+                >
+                  Batalkan
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1770,9 +2416,14 @@ export function PublicGalleryClient({
       <QrisPaymentModal
         photo={paymentPhoto}
         initialPrice={photoPrice}
-        onClose={() => setPaymentPhoto(null)}
+        onClose={() => {
+          setPaymentPhoto(null);
+          setPendingQrisMap(getPendingQrisMap());
+        }}
+        onPendingChange={() => setPendingQrisMap(getPendingQrisMap())}
         onPaidSuccess={(photoId, token) => {
           setPaidTokens((prev) => ({ ...prev, [photoId]: token }));
+          setPendingQrisMap(getPendingQrisMap());
           triggerToast("Pembayaran QRIS lunas! Foto HD sedang diunduh.");
         }}
       />

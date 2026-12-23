@@ -392,6 +392,7 @@ export function PhotoSocialSection({
         likedByMe,
         comments: syncedList,
       });
+      showFeedback("sent", "Komentar berhasil dikirim!");
     } catch {
       setComments(prevComments);
       setCommentText(trimmed);
@@ -402,6 +403,29 @@ export function PhotoSocialSection({
   };
 
   // Optimistic Delete (0ms)
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deleteCountdown, setDeleteCountdown] = useState<number>(5);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: "sent" | "deleted";
+    text: string;
+  } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFeedback = (type: "sent" | "deleted", text: string) => {
+    setActionFeedback({ type, text });
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setActionFeedback(null), 2200);
+  };
+
+  useEffect(() => {
+    if (!pendingDeleteId) return;
+    setDeleteCountdown(5);
+    const interval = setInterval(() => {
+      setDeleteCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [pendingDeleteId]);
+
   const handleDeleteComment = async (commentId: string) => {
     if (commentId.startsWith("temp-")) return;
     const prevComments = comments;
@@ -443,6 +467,7 @@ export function PhotoSocialSection({
         onToast?.(data.error || "Komentar tidak dapat dihapus.");
         return;
       }
+      showFeedback("deleted", "Komentar berhasil dihapus!");
       onToast?.("Komentar dihapus.");
     } catch {
       setComments(prevComments);
@@ -528,7 +553,7 @@ export function PhotoSocialSection({
                     {showDelete && (
                       <button
                         type="button"
-                        onClick={() => void handleDeleteComment(c.id)}
+                        onClick={() => setPendingDeleteId(c.id)}
                         className={`inline-flex items-center gap-0.5 transition cursor-pointer ${
                           isAdminOnlyDelete
                             ? "text-rose-500 hover:text-rose-700"
@@ -635,7 +660,35 @@ export function PhotoSocialSection({
       {/* Instagram-style Bottom Comment Input — Langsung Aktif Tanpa Login (Maks 100 Karakter) */}
       <div className="pt-2 shrink-0">
         <form onSubmit={handleSubmitComment} className="space-y-1">
-          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 focus-within:bg-white focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15 px-3 py-1.5 transition">
+          <div className="relative flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 focus-within:bg-white focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15 px-3 py-1.5 transition overflow-hidden">
+            {postingComment && (
+              <div className="absolute inset-0 z-10 bg-emerald-50/95 backdrop-blur-xs flex items-center justify-center gap-2">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:-0.3s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:-0.15s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" />
+                </span>
+                <span className="text-xs font-extrabold text-emerald-800">
+                  Mengirim komentar...
+                </span>
+              </div>
+            )}
+            {!postingComment && actionFeedback && (
+              <div
+                className={`absolute inset-0 z-10 flex items-center justify-center gap-1.5 animate-in fade-in zoom-in-95 duration-200 ${
+                  actionFeedback.type === "sent"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-900 text-white"
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white/20 flex items-center justify-center text-[10px] font-extrabold animate-bounce">
+                  ✓
+                </span>
+                <span className="text-xs font-extrabold">
+                  {actionFeedback.text}
+                </span>
+              </div>
+            )}
             <div
               className={`w-6 h-6 rounded-full bg-gradient-to-br ${getAvatarGradient(
                 deviceLabel
@@ -662,13 +715,9 @@ export function PhotoSocialSection({
             <button
               type="submit"
               disabled={postingComment || !commentText.trim()}
-              className="text-xs font-extrabold text-emerald-700 hover:text-emerald-900 disabled:text-slate-300 transition cursor-pointer shrink-0 px-1"
+              className="text-xs font-extrabold text-emerald-700 hover:text-emerald-900 disabled:text-slate-300 transition cursor-pointer shrink-0 px-1.5"
             >
-              {postingComment ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                "Kirim"
-              )}
+              Kirim
             </button>
           </div>
           {(commentError || commentText.length > 0) && (
@@ -693,6 +742,54 @@ export function PhotoSocialSection({
           )}
         </form>
       </div>
+
+      {/* Modal Konfirmasi Hapus Komentar (Countdown 5 Detik pada Tombol Lanjutkan) */}
+      {pendingDeleteId && (
+        <div
+          className="fixed inset-0 z-[70] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingDeleteId(null)}
+        >
+          <div
+            className="w-full max-w-xs bg-white rounded-3xl border border-slate-200 shadow-2xl p-5 space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h4 className="text-base font-extrabold text-slate-950">
+                Yakin hapus komentar ini?
+              </h4>
+              <p className="text-xs text-slate-500">
+                Tindakan ini tidak dapat dibatalkan setelah dihapus.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteId(null)}
+                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleteCountdown > 0}
+                onClick={() => {
+                  const idToDelete = pendingDeleteId;
+                  setPendingDeleteId(null);
+                  void handleDeleteComment(idToDelete);
+                }}
+                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-extrabold transition cursor-pointer disabled:cursor-not-allowed"
+              >
+                {deleteCountdown > 0
+                  ? `Lanjutkan (${deleteCountdown})`
+                  : "Lanjutkan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

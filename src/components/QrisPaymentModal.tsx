@@ -21,6 +21,79 @@ import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 const PAID_STORAGE_KEY = "lensa26_paid_photo_tokens_v1";
 const PAID_RECEIPT_STORAGE_KEY = "lensa26_paid_receipts_v1";
+const PENDING_QRIS_STORAGE_KEY = "lensa26_pending_qris_v1";
+
+export interface PendingQrisEntry {
+  photoId: string;
+  queueCode: string;
+  participantName?: string | null;
+  selectedCount?: number;
+  isAllBundle?: boolean;
+  expiresAtMs: number;
+  order?: {
+    orderId: string;
+    amount: number;
+    qrUrl: string | null;
+    qrString: string | null;
+    expiresAt: string | null;
+  };
+}
+
+export function getParticipantGroupKey(p: {
+  participantName?: string | null;
+  queueCode: string;
+}): string {
+  return (p.participantName || p.queueCode).trim().toLowerCase();
+}
+
+export function getPendingQrisMap(): Record<string, PendingQrisEntry> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(PENDING_QRIS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, PendingQrisEntry>;
+    const now = Date.now();
+    const cleaned: Record<string, PendingQrisEntry> = {};
+    let changed = false;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.expiresAtMs === "number" && v.expiresAtMs > now) {
+        cleaned[k] = v;
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(PENDING_QRIS_STORAGE_KEY, JSON.stringify(cleaned));
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+export function savePendingQris(groupKey: string, entry: PendingQrisEntry): void {
+  if (typeof window === "undefined") return;
+  try {
+    const map = getPendingQrisMap();
+    map[groupKey] = entry;
+    localStorage.setItem(PENDING_QRIS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearPendingQris(groupKey: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const map = getPendingQrisMap();
+    if (groupKey in map) {
+      delete map[groupKey];
+      localStorage.setItem(PENDING_QRIS_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore
+  }
+}
 const activeOrderCache = new Map<
   string,
   { order: QrisOrderState; expiresAtMs: number }
@@ -90,6 +163,8 @@ export interface QrisTargetPhoto {
   id: string;
   queueCode: string;
   participantName?: string | null;
+  selectedCount?: number;
+  isAllBundle?: boolean;
 }
 
 interface QrisPaymentModalProps {
@@ -97,6 +172,7 @@ interface QrisPaymentModalProps {
   initialPrice?: number;
   onClose: () => void;
   onPaidSuccess?: (photoId: string, downloadToken: string) => void;
+  onPendingChange?: () => void;
 }
 
 interface QrisOrderState {
@@ -112,6 +188,7 @@ export function QrisPaymentModal({
   initialPrice,
   onClose,
   onPaidSuccess,
+  onPendingChange,
 }: QrisPaymentModalProps) {
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -177,8 +254,24 @@ export function QrisPaymentModal({
 
   const createQris = useCallback(
     async (target: QrisTargetPhoto, forceNew = false) => {
-      const cacheKey = `${target.id}:${initialPrice ?? "default"}`;
+      const cacheKey = `${target.id}:${target.selectedCount ?? 0}:${target.isAllBundle ? 1 : 0}:${initialPrice ?? "default"}`;
       if (!forceNew) {
+        const persisted = getPendingQrisMap()[getParticipantGroupKey(target)];
+        if (
+          persisted?.order &&
+          persisted.expiresAtMs - Date.now() > 10_000
+        ) {
+          setError(null);
+          setQrImgError(false);
+          setDownloadUrl(null);
+          setOrder(persisted.order);
+          setStatus("PENDING");
+          setRemainingSec(
+            Math.max(1, Math.floor((persisted.expiresAtMs - Date.now()) / 1000))
+          );
+          setLoading(false);
+          return;
+        }
         const cached = activeOrderCache.get(cacheKey);
         if (cached && cached.expiresAtMs - Date.now() > 45_000) {
           setError(null);
@@ -207,7 +300,11 @@ export function QrisPaymentModal({
         const res = await fetch("/api/payments/qris", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ photoId: target.id }),
+          body: JSON.stringify({
+            photoId: target.id,
+            ...(target.selectedCount ? { selectedCount: target.selectedCount } : {}),
+            ...(target.isAllBundle ? { isAllBundle: true } : {}),
+          }),
         });
         const data = await res.json();
         if (!res.ok) {
@@ -258,6 +355,16 @@ export function QrisPaymentModal({
           order: nextOrder,
           expiresAtMs,
         });
+        savePendingQris(getParticipantGroupKey(target), {
+          photoId: target.id,
+          queueCode: target.queueCode,
+          participantName: target.participantName,
+          selectedCount: target.selectedCount,
+          isAllBundle: target.isAllBundle,
+          expiresAtMs,
+          order: nextOrder,
+        });
+        onPendingChange?.();
 
         setOrder(nextOrder);
         setStatus("PENDING");
@@ -333,10 +440,17 @@ export function QrisPaymentModal({
               data.downloadToken
             )}`;
           setStatus("PAID");
+          if (typeof navigator !== "undefined" && navigator.vibrate) {
+            navigator.vibrate([30, 40, 30]);
+          }
           setDownloadUrl(url);
           onPaidSuccessRef.current?.(photoId, data.downloadToken);
 
           const currentTarget = targetPhotoRef.current;
+          if (currentTarget) {
+            clearPendingQris(getParticipantGroupKey(currentTarget));
+            onPendingChange?.();
+          }
           triggerDualAutoDownload({
             photoUrl: url,
             orderId: finalOrderId,
@@ -346,8 +460,18 @@ export function QrisPaymentModal({
             paidAtIso: paidAt,
           });
         } else if (data.status === "EXPIRED") {
+          const currentTarget = targetPhotoRef.current;
+          if (currentTarget) {
+            clearPendingQris(getParticipantGroupKey(currentTarget));
+            onPendingChange?.();
+          }
           setStatus("EXPIRED");
         } else if (data.status === "FAILED") {
+          const currentTarget = targetPhotoRef.current;
+          if (currentTarget) {
+            clearPendingQris(getParticipantGroupKey(currentTarget));
+            onPendingChange?.();
+          }
           setStatus("FAILED");
           setError("Transaksi QRIS dibatalkan atau gagal.");
         }
@@ -391,7 +515,7 @@ export function QrisPaymentModal({
 
   const mins = String(Math.floor(remainingSec / 60)).padStart(2, "0");
   const secs = String(remainingSec % 60).padStart(2, "0");
-  const displayAmount = order?.amount ?? initialPrice ?? getPublicPhotoPrice();
+  const displayAmount = order?.amount ?? (photo?.selectedCount ? (photo.isAllBundle || photo.selectedCount >= 4 ? 25000 : photo.selectedCount * 8000) : initialPrice ?? getPublicPhotoPrice());
 
   const statusMeta =
     status === "PAID"
@@ -458,7 +582,16 @@ export function QrisPaymentModal({
                   Total Bayar
                 </p>
                 <p className="text-xl sm:text-2xl font-extrabold text-emerald-950 tabular-nums leading-tight">
-                  {formatRupiah(displayAmount)}
+                  {loading && !order ? (
+                    <span className="inline-block h-7 w-28 rounded-lg bg-slate-200 animate-pulse align-middle" />
+                  ) : (
+                    formatRupiah(displayAmount)
+                  )}
+                </p>
+                <p className="text-[11px] font-bold text-emerald-800 mt-0.5">
+                  {photo.isAllBundle
+                    ? `Paket Semua (${photo.selectedCount ?? 5} Foto HD)`
+                    : `${photo.selectedCount ?? 1} Foto HD dipilih`}
                 </p>
               </div>
               <div className="text-right">

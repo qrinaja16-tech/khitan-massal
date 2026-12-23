@@ -32,9 +32,9 @@ export async function generateMetadata({
   const siteUrl = getPublicAppBaseUrl();
   const fallbackImage = `${siteUrl}/og-preview.jpg`;
   const defaultTitle =
-    "Dokumentasi Peserta — Khitan Massal Gratis | Adverta Media";
+    "Dokumentasi Peserta — Khitan Massal Al Fatih | Adverta Media";
   const defaultDesc =
-    "Lihat & unduh dokumentasi foto resmi Khitan Massal Gratis — Yayasan Cahaya Teladan Al Fatih by Adverta Media.";
+    "Lihat & unduh dokumentasi foto resmi Khitan Massal — Yayasan Cahaya Teladan Al Fatih by Adverta Media.";
 
   const robotsConfig: Metadata["robots"] = {
     index: false,
@@ -234,6 +234,40 @@ export default async function PersonalParticipantPage({ params }: PageProps) {
   const participantLabel =
     photo.participantName || `Peserta #${photo.queueCode}`;
 
+  const siblingPhotos = photo.participantName
+    ? await prisma.photo.findMany({
+        where: {
+          participantName: photo.participantName,
+          isPublished: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+        select: {
+          id: true,
+          queueCode: true,
+          rawUrl: true,
+          twibbonUrl: true,
+        },
+      })
+    : [];
+
+  const albumPhotos = (
+    siblingPhotos.length > 0
+      ? siblingPhotos
+      : [
+          {
+            id: photo.id,
+            queueCode: photo.queueCode,
+            rawUrl: photo.rawUrl,
+            twibbonUrl: photo.twibbonUrl,
+          },
+        ]
+  ).map((sp) => ({
+    id: sp.id,
+    queueCode: sp.queueCode,
+    previewUrl: toCloudinaryProtectedPreviewUrl(sp.twibbonUrl || sp.rawUrl, 540),
+  }));
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 via-white to-emerald-50/40 text-slate-900 flex flex-col">
       {/* Header */}
@@ -264,6 +298,7 @@ export default async function PersonalParticipantPage({ params }: PageProps) {
           sessionName={photo.session.name}
           sessionTimeRange={photo.session.timeRange}
           previewUrl={previewUrl}
+          albumPhotos={albumPhotos}
           photoPrice={appSettings.photoPrice}
           freeUntilEnabled={appSettings.freeUntilEnabled}
           freeUntilAt={appSettings.freeUntilAt}

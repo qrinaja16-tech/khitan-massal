@@ -74,7 +74,8 @@ export async function POST(request: NextRequest) {
 
     if (!user) {
       state.fails += 1;
-      let msg = "ID panitia atau password salah.";
+      const notFound = candidates.length === 0;
+      let msg = notFound ? "Nomor tidak terdaftar." : "Password salah.";
       if (state.fails % 3 === 0) {
         const level = Math.min(state.fails / 3 - 1, LOCK_LEVELS_SEC.length - 1);
         state.lockedUntil = now + LOCK_LEVELS_SEC[level] * 1000;
@@ -83,7 +84,7 @@ export async function POST(request: NextRequest) {
         msg += ` Sisa ${3 - (state.fails % 3)} percobaan.`;
       }
       attempts.set(ip, state);
-      return json({ error: msg }, 401);
+      return json({ error: msg, code: notFound ? "NOT_FOUND" : "WRONG_PASSWORD" }, 401);
     }
 
     if (user.role === "PANITIA" && user.panitiaJob === "NONE") {

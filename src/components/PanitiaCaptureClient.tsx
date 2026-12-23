@@ -88,6 +88,9 @@ export function PanitiaCaptureClient({
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
+  const [capturedItems, setCapturedItems] = useState<
+    Array<{ id: string; blob: Blob; previewUrl: string }>
+  >([]);
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(
     null
   );
@@ -260,9 +263,26 @@ export function PanitiaCaptureClient({
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
-        if (capturedPreviewUrl) URL.revokeObjectURL(capturedPreviewUrl);
+        const url = URL.createObjectURL(blob);
+        setCapturedItems((prev) => {
+          if (prev.length >= 5) {
+            URL.revokeObjectURL(url);
+            setUploadStatus({
+              type: "error",
+              message: "Maksimal 5 foto per peserta. Hapus salah satu jika ingin tambah lagi.",
+            });
+            return prev;
+          }
+          return [
+            ...prev,
+            {
+              id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              blob,
+              previewUrl: url,
+            },
+          ];
+        });
         setCapturedBlob(blob);
-        setCapturedPreviewUrl(URL.createObjectURL(blob));
         setUploadStatus({ type: "idle" });
       },
       "image/jpeg",
@@ -270,62 +290,106 @@ export function PanitiaCaptureClient({
     );
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleRemoveCapturedItem = (id: string) => {
+    setCapturedItems((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      const next = prev.filter((item) => item.id !== id);
+      setCapturedBlob(next[next.length - 1]?.blob ?? null);
+      return next;
+    });
+  };
 
-    if (file.type !== "image/jpeg" && file.type !== "image/jpg") {
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFiles = Array.from(e.target.files ?? []);
+    if (rawFiles.length === 0) return;
+
+    const remainingSlots = Math.max(0, 5 - capturedItems.length);
+    if (remainingSlots <= 0) {
       setUploadStatus({
         type: "error",
-        message: "Hanya file berformat .JPG (image/jpeg) yang diperbolehkan.",
+        message: "Maksimal 5 foto per peserta. Hapus salah satu dulu jika ingin ganti.",
       });
+      e.target.value = "";
       return;
     }
 
-    const img = new Image();
-    const objectUrl = URL.createObjectURL(file);
-    img.onload = () => {
-      const targetW = 1080;
-      const targetH = 1440;
-      const canvas = document.createElement("canvas");
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+    const files = rawFiles.slice(0, remainingSlots);
+    if (rawFiles.length > remainingSlots) {
+      setUploadStatus({
+        type: "error",
+        message: `Hanya ${remainingSlots} foto pertama yang diambil (maksimal 5 foto per peserta).`,
+      });
+    } else {
+      setUploadStatus({ type: "idle" });
+    }
 
-      const scale = Math.max(
-        targetW / img.naturalWidth,
-        targetH / img.naturalHeight
-      );
-      const drawW = img.naturalWidth * scale;
-      const drawH = img.naturalHeight * scale;
-      ctx.drawImage(
-        img,
-        (targetW - drawW) / 2,
-        (targetH - drawH) / 2,
-        drawW,
-        drawH
-      );
-      URL.revokeObjectURL(objectUrl);
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) continue;
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        const targetW = 1080;
+        const targetH = 1440;
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
 
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) return;
-          if (capturedPreviewUrl) URL.revokeObjectURL(capturedPreviewUrl);
-          setCapturedBlob(blob);
-          setCapturedPreviewUrl(URL.createObjectURL(blob));
-          setUploadStatus({ type: "idle" });
-        },
-        "image/jpeg",
-        0.92
-      );
-    };
-    img.src = objectUrl;
+        const scale = Math.max(
+          targetW / img.naturalWidth,
+          targetH / img.naturalHeight
+        );
+        const drawW = img.naturalWidth * scale;
+        const drawH = img.naturalHeight * scale;
+        ctx.drawImage(
+          img,
+          (targetW - drawW) / 2,
+          (targetH - drawH) / 2,
+          drawW,
+          drawH
+        );
+        URL.revokeObjectURL(objectUrl);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) return;
+            const url = URL.createObjectURL(blob);
+            setCapturedItems((prev) => {
+              if (prev.length >= 5) {
+                URL.revokeObjectURL(url);
+                return prev;
+              }
+              return [
+                ...prev,
+                {
+                  id: `gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  blob,
+                  previewUrl: url,
+                },
+              ];
+            });
+            setCapturedBlob(blob);
+          },
+          "image/jpeg",
+          0.92
+        );
+      };
+      img.src = objectUrl;
+    }
     e.target.value = "";
   };
 
   const handleRetake = () => {
     if (capturedPreviewUrl) URL.revokeObjectURL(capturedPreviewUrl);
+    for (const item of capturedItems) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+    setCapturedItems([]);
     setCapturedBlob(null);
     setCapturedPreviewUrl(null);
     setParticipantName("");
@@ -334,7 +398,13 @@ export function PanitiaCaptureClient({
   };
 
   const handleUpload = async () => {
-    if (!capturedBlob) return;
+    const itemsToUpload =
+      capturedItems.length > 0
+        ? capturedItems
+        : capturedBlob
+          ? [{ id: "single", blob: capturedBlob, previewUrl: "" }]
+          : [];
+    if (itemsToUpload.length === 0) return;
     setUploading(true);
     setUploadStatus({ type: "idle" });
 
@@ -344,87 +414,100 @@ export function PanitiaCaptureClient({
           .replace(/[^a-zA-Z0-9\s-]/g, "")
           .replace(/\s+/g, "-")}`
       : "";
-    const fileName = `${nextQueueCode}${safeFilePart}.jpg`;
-    const itemSnapshot = {
-      id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      blob: capturedBlob,
-      fileName,
+
+    const offlineSnapshots = itemsToUpload.map((it, idx) => ({
+      id: `off-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      blob: it.blob,
+      fileName: `${nextQueueCode}${safeFilePart}-${idx + 1}.jpg`,
       participantName: participantName.trim(),
       parentWhatsapp: parentWhatsapp.trim(),
       deviceLabel,
       sessionId: activeSession?.id || null,
       queuedAt: new Date().toISOString(),
-    };
+    }));
 
-    const enqueueOffline = (reasonMsg: string) => {
-      setOfflineQueue((prev) => [...prev, itemSnapshot]);
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setOfflineQueue((prev) => [...prev, ...offlineSnapshots]);
       handleRetake();
       setUploadStatus({
         type: "success",
-        message: reasonMsg,
+        message: `Mode Offline: ${offlineSnapshots.length} foto masuk antrean otomatis & akan dikirim saat sinyal kembali!`,
       });
-    };
-
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      enqueueOffline(
-        `Mode Offline: ${fileName} masuk antrean otomatis & akan dikirim saat sinyal kembali!`
-      );
       setUploading(false);
       return;
     }
 
-    try {
-      const formData = new FormData();
-      formData.append(
-        "file",
-        new File([capturedBlob], fileName, { type: "image/jpeg" })
-      );
-      if (itemSnapshot.sessionId) {
-        formData.append("sessionId", itemSnapshot.sessionId);
-      }
-      formData.append("deviceLabel", itemSnapshot.deviceLabel);
-      if (itemSnapshot.participantName) {
-        formData.append("participantName", itemSnapshot.participantName);
-      }
-      if (itemSnapshot.parentWhatsapp) {
-        formData.append("parentWhatsapp", itemSnapshot.parentWhatsapp);
-      }
+    let uploadedCount = 0;
+    const failedOffline: typeof offlineSnapshots = [];
+    let lastError = "";
 
-      const res = await fetch("/api/photos/upload", {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json();
-
-      if (!res.ok) {
-        if (res.status >= 500) {
-          enqueueOffline(
-            `Server sibuk (${res.status}): ${fileName} disimpan ke antrean kirim otomatis.`
-          );
-          setUploading(false);
-          return;
+    for (const snap of offlineSnapshots) {
+      try {
+        const formData = new FormData();
+        formData.append(
+          "file",
+          new File([snap.blob], snap.fileName, { type: "image/jpeg" })
+        );
+        if (snap.sessionId) {
+          formData.append("sessionId", snap.sessionId);
         }
-        setUploadStatus({
-          type: "error",
-          message: data.error || "Gagal mengunggah foto ke Cloudinary.",
-        });
-        setUploading(false);
-        return;
-      }
+        formData.append("deviceLabel", snap.deviceLabel);
+        if (snap.participantName) {
+          formData.append("participantName", snap.participantName);
+        }
+        if (snap.parentWhatsapp) {
+          formData.append("parentWhatsapp", snap.parentWhatsapp);
+        }
 
+        const res = await fetch("/api/photos/upload", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (res.status >= 500) {
+            failedOffline.push(snap);
+          } else {
+            lastError = data.error || "Gagal mengunggah salah satu foto.";
+          }
+        } else {
+          uploadedCount += 1;
+        }
+      } catch {
+        failedOffline.push(snap);
+      }
+    }
+
+    if (failedOffline.length > 0) {
+      setOfflineQueue((prev) => [...prev, ...failedOffline]);
+    }
+
+    if (uploadedCount > 0) {
       setUploadStatus({
         type: "success",
-        message: `#${data.photo.queueCode}.JPG berhasil dikirim ke antrean indoor!`,
+        message: `${uploadedCount} foto${
+          participantName.trim() ? ` (${participantName.trim()})` : ""
+        } berhasil dikirim ke galeri!${
+          failedOffline.length > 0
+            ? ` (${failedOffline.length} foto masuk antrean offline)`
+            : ""
+        }`,
       });
       handleRetake();
       await refreshQueue();
-    } catch {
-      enqueueOffline(
-        `Sinyal terputus: ${fileName} disimpan ke antrean offline & akan dikirim otomatis!`
-      );
-    } finally {
-      setUploading(false);
+    } else if (failedOffline.length > 0) {
+      handleRetake();
+      setUploadStatus({
+        type: "success",
+        message: `Sinyal terputus: ${failedOffline.length} foto disimpan ke antrean offline!`,
+      });
+    } else {
+      setUploadStatus({
+        type: "error",
+        message: lastError || "Gagal mengunggah foto.",
+      });
     }
+    setUploading(false);
   };
 
   const flushOfflineQueue = useCallback(async () => {
@@ -897,43 +980,86 @@ export function PanitiaCaptureClient({
                 </div>
               </div>
 
-              <div className="space-y-2.5">
-                {!capturedPreviewUrl ? (
-                  <div className="grid grid-cols-1 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={handleCaptureFrame}
-                      disabled={!cameraReady}
-                      className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-sm font-extrabold tracking-wide shadow-sm transition disabled:opacity-40 cursor-pointer"
-                    >
-                      <Camera className="w-5 h-5" />
-                      CEKREK (.JPG)
-                    </button>
+              <div className="space-y-3">
+                {/* Tombol Cekrek (maks 5 foto) + Pilih 1-5 Foto dari Penyimpanan/DSLR */}
+                <div className="grid grid-cols-1 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleCaptureFrame}
+                    disabled={!cameraReady || capturedItems.length >= 5}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-sm font-extrabold tracking-wide shadow-sm transition disabled:opacity-40 cursor-pointer"
+                  >
+                    <Camera className="w-5 h-5" />
+                    {capturedItems.length >= 5
+                      ? "MAKSIMAL 5 FOTO TERCAPAI"
+                      : `CEKREK (${capturedItems.length}/5 FOTO)`}
+                  </button>
 
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/jpg"
-                      onChange={handleFileSelect}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer"
-                    >
-                      <Upload className="w-4 h-4" />
-                      Atau Pilih File .JPG dari Galeri / Kamera DSLR
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleFileSelect}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={capturedItems.length >= 5}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition disabled:opacity-40 cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    Ambil dari Penyimpanan / DSLR (Maks. 5 Foto)
+                  </button>
+                </div>
+
+                {/* Strip 1-5 Foto yang Sudah Diambil */}
+                {capturedItems.length > 0 && (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                      <span>Foto Siap Kirim ({capturedItems.length}/5)</span>
+                      <button
+                        type="button"
+                        onClick={handleRetake}
+                        className="text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Hapus Semua
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-5 gap-2">
+                      {capturedItems.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="relative aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={item.previewUrl}
+                            alt={`Foto ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded bg-slate-950/75 text-white text-[9px] font-bold">
+                            {idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCapturedItem(item.id)}
+                            aria-label={`Hapus foto ${idx + 1}`}
+                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
                     <div>
                       <label
                         htmlFor="participant-name-input"
                         className="block text-xs font-bold text-slate-700 mb-1"
                       >
-                        Nama Anak / Panggilan Peserta
+                        Nama Anak / Panggilan Peserta (untuk {capturedItems.length} foto)
                       </label>
                       <input
                         id="participant-name-input"
@@ -972,7 +1098,7 @@ export function PanitiaCaptureClient({
                         className="inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                       >
                         <RotateCcw className="w-4 h-4" />
-                        Ulangi Foto
+                        Ulangi Semua
                       </button>
 
                       <button
@@ -984,7 +1110,7 @@ export function PanitiaCaptureClient({
                         {uploading ? (
                           <>
                             <RefreshCw className="w-4 h-4 animate-spin" />
-                            Mengunggah...
+                            Mengirim {capturedItems.length} Foto...
                           </>
                         ) : (
                           <>

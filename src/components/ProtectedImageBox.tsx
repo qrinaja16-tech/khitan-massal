@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Lock } from "lucide-react";
 
-function buildWatermarkDataUri(label: string): string {
+export function buildWatermarkDataUri(label: string): string {
   const safeLabel = label
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

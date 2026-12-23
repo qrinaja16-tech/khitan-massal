@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { Check, Copy, Download, Printer, QrCode } from "lucide-react";
+import { Check, Copy, Download, Printer } from "lucide-react";
 import { getPublicAppBaseUrl } from "@/lib/participant-url";
+import { AdvertaLogoMark } from "@/components/AdvertaLogoMark";
 
 interface QrCodeCardProps {
   targetUrl?: string;
@@ -61,39 +62,57 @@ export function QrCodeCard({ targetUrl, compact = false }: QrCodeCardProps) {
         compact ? "p-5" : "p-6 sm:p-8"
       }`}
     >
-      <div className="flex items-center gap-2.5 mb-3">
-        <div className="w-10 h-10 rounded-xl bg-[#047857] text-white flex items-center justify-center shrink-0">
-          <QrCode className="w-5 h-5" />
+      {/* 2 Logo Resmi: Yayasan Al Fatih + Adverta Media */}
+      <div className="flex flex-col items-center text-center space-y-3 mb-4">
+        <div className="inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-50 border border-slate-200/90">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-alfatih.jpg"
+            alt="Logo Yayasan Cahaya Teladan Al Fatih"
+            className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-white"
+          />
+          <span className="text-slate-300 font-bold text-sm">×</span>
+          <div className="w-11 h-11 rounded-xl bg-slate-950 text-white p-2 flex items-center justify-center">
+            <AdvertaLogoMark className="w-full h-full" />
+          </div>
         </div>
-        <div>
-          <h2 className="text-base font-extrabold text-slate-900">
-            Scan di Sini untuk Unduh Foto JPG GRATIS!
+
+        <div className="space-y-1">
+          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-950 uppercase">
+            Scan untuk Lihat Foto-Foto
           </h2>
-          <p className="text-xs text-[#065F46] font-semibold">
-            Khitan Massal Al Fatih • Sabtu, 26 Desember 2026 • Paiton, Probolinggo
+          <p className="text-xs sm:text-sm text-[#065F46] font-bold">
+            Khitan Massal Al Fatih • Sabtu, 26 Desember 2026
           </p>
         </div>
       </div>
 
-      <div className="my-5 flex flex-col items-center justify-center bg-[#ECFDF5]/60 border-2 border-dashed border-[#047857]/40 rounded-2xl p-6 text-center">
+      <div className="my-4 flex flex-col items-center justify-center bg-[#ECFDF5]/60 border-2 border-dashed border-[#047857]/40 rounded-2xl p-6 text-center">
         {qrDataUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={qrDataUrl}
-            alt="QR Code Galeri Foto Khitan Massal Al Fatih 26 Desember 2026"
-            className="w-56 h-56 sm:w-64 sm:h-64 rounded-xl bg-white p-2.5 border border-[#047857]/20 shadow-xs"
+            alt="QR Code Scan untuk Lihat Foto-Foto Khitan Massal Al Fatih"
+            className="w-60 h-60 sm:w-72 sm:h-72 rounded-xl bg-white p-3 border border-[#047857]/20 shadow-xs"
           />
         ) : (
-          <div className="w-56 h-56 flex items-center justify-center text-sm text-slate-400">
+          <div className="w-60 h-60 flex items-center justify-center text-sm text-slate-400">
             Membuat QR Code...
           </div>
         )}
-        <p className="mt-3 text-xs font-bold text-slate-800">
-          Yayasan Cahaya Teladan Al Fatih (TK - SDT - PAUD)
+        <p className="mt-3 text-xs font-extrabold text-slate-900">
+          Yayasan Cahaya Teladan Al Fatih × Adverta Media
         </p>
         <p className="mt-0.5 text-[11px] font-mono text-slate-600 break-all max-w-xs">
           {resolvedUrl}
         </p>
+        <div className="mt-3 pt-3 border-t border-emerald-200/80 w-full flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-bold text-emerald-900">
+          <span>1. Scan QR</span>
+          <span>•</span>
+          <span>2. Cari Nama Anak</span>
+          <span>•</span>
+          <span>3. Pilih &amp; Unduh HD</span>
+        </div>
       </div>
 
       {!compact && (

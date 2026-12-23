@@ -8,6 +8,8 @@ import { recordActivity } from "@/lib/activity";
 
 const createQrisSchema = z.object({
   photoId: z.string().trim().min(5).max(64),
+  selectedCount: z.number().int().min(1).max(10).optional(),
+  isAllBundle: z.boolean().optional(),
 });
 
 const RATE_LIMIT_MAX = 15;
@@ -76,7 +78,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const amount = settings.effectivePhotoPrice;
+    const selectedCount = parsed.data.selectedCount;
+    const isAllBundle = Boolean(parsed.data.isAllBundle);
+    const amount =
+      settings.effectivePhotoPrice <= 0
+        ? 0
+        : selectedCount
+          ? isAllBundle || selectedCount >= 4
+            ? 25000
+            : selectedCount * 8000
+          : settings.effectivePhotoPrice;
     if (amount <= 0) {
       return NextResponse.json(
         {
@@ -93,9 +104,13 @@ export async function POST(request: NextRequest) {
     const randomSuffix = crypto.randomBytes(4).toString("hex").toUpperCase();
     const orderId = `L26-${photo.queueCode}-${Date.now().toString(36).toUpperCase()}-${randomSuffix}`;
     const downloadToken = crypto.randomBytes(24).toString("hex");
-    const itemName = `Foto HD #${photo.queueCode}${
-      photo.participantName ? ` ${photo.participantName}` : ""
-    }`;
+    const itemName = selectedCount
+      ? `${isAllBundle || selectedCount >= 4 ? `Paket ${selectedCount} Foto HD` : `${selectedCount} Foto HD`}${
+          photo.participantName ? ` ${photo.participantName}` : ` #${photo.queueCode}`
+        }`
+      : `Foto HD #${photo.queueCode}${
+          photo.participantName ? ` ${photo.participantName}` : ""
+        }`;
 
     const charge = await createMidtransQrisCharge({
       orderId,

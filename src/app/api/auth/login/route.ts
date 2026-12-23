@@ -292,10 +292,11 @@ export async function POST(request: NextRequest) {
     }
 
     if (!user) {
+      const accountNotFound = candidates.length === 0;
       const failInfo = await registerLoginFailure(
         clientIp,
         request,
-        "Kredensial login salah"
+        accountNotFound ? "Akun login tidak terdaftar" : "Password login salah"
       );
 
       if (failInfo.locked) {
@@ -314,9 +315,14 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      const reasonMsg = accountNotFound
+        ? "Akun tidak terdaftar. Periksa kembali Email / No. Telepon / Username Anda."
+        : "Password salah. Silakan periksa kembali.";
+
       return NextResponse.json(
         {
-          error: `Email / No. Telepon / Username atau password salah. Sisa ${failInfo.remainingAttempts} percobaan sebelum tunggu ${formatDurationId(failInfo.nextLockDurationSec)}.`,
+          error: `${reasonMsg} Sisa ${failInfo.remainingAttempts} percobaan sebelum tunggu ${formatDurationId(failInfo.nextLockDurationSec)}.`,
+          code: accountNotFound ? "NOT_FOUND" : "WRONG_PASSWORD",
           remainingAttempts: failInfo.remainingAttempts,
         },
         { status: 401 }
