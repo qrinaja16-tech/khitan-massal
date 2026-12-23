@@ -163,14 +163,11 @@ export function PublicGalleryClient({
     if (!anyModalOpen) return;
     const prevBodyOverflow = document.body.style.overflow;
     const prevHtmlOverflow = document.documentElement.style.overflow;
-    const prevTouchAction = document.body.style.touchAction;
     document.body.style.overflow = "hidden";
     document.documentElement.style.overflow = "hidden";
-    document.body.style.touchAction = "none";
     return () => {
       document.body.style.overflow = prevBodyOverflow;
       document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.touchAction = prevTouchAction;
     };
   }, [anyModalOpen]);
 
@@ -1315,7 +1312,7 @@ export function PublicGalleryClient({
                               }));
                             }
                           }}
-                          className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                          className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                         >
                           {groupPhotos.map((gp) => (
                             <div
@@ -1900,7 +1897,7 @@ export function PublicGalleryClient({
                           setLightboxPhoto(nextPhoto);
                         }
                       }}
-                      className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                      className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                     >
                       {lbGroup.map((gp) => (
                         <div key={gp.id} className="w-full h-full shrink-0 snap-center">
