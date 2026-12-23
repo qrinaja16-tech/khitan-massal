@@ -2294,7 +2294,7 @@ export function PublicGalleryClient({
               {/* No. 5: Bagikan ke Grup Keluarga (WA) sebelum beli */}
               <button
                 type="button"
-                onClick={() => handleSharePhotoWhatsApp(buyPickerGroup[0])}
+                onClick={() => handleCardShareWa(buyPickerGroup[0])}
                 className="w-full py-2 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 text-slate-700 hover:text-emerald-800 text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5 text-emerald-600" />
