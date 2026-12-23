@@ -25,6 +25,7 @@ export function QrCodeCard({ targetUrl, compact = false }: QrCodeCardProps) {
     QRCode.toDataURL(resolvedUrl, {
       width: 600,
       margin: 2,
+      errorCorrectionLevel: "H",
       color: {
         dark: "#0F172A",
         light: "#FFFFFF",
@@ -89,12 +90,19 @@ export function QrCodeCard({ targetUrl, compact = false }: QrCodeCardProps) {
 
       <div className="my-4 flex flex-col items-center justify-center bg-[#ECFDF5]/60 border-2 border-dashed border-[#047857]/40 rounded-2xl p-6 text-center">
         {qrDataUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={qrDataUrl}
-            alt="QR Code Scan untuk Lihat Foto-Foto Khitan Massal Al Fatih"
-            className="w-60 h-60 sm:w-72 sm:h-72 rounded-xl bg-white p-3 border border-[#047857]/20 shadow-xs"
-          />
+          <div className="relative inline-block">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={qrDataUrl}
+              alt="QR Code Scan untuk Lihat Foto-Foto Khitan Massal Al Fatih"
+              className="w-60 h-60 sm:w-72 sm:h-72 rounded-xl bg-white p-3 border border-[#047857]/20 shadow-xs"
+            />
+            <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white p-1.5 shadow-md flex items-center justify-center">
+              <div className="w-full h-full rounded-xl bg-slate-950 text-white p-2 flex items-center justify-center">
+                <AdvertaLogoMark className="w-full h-full" />
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="w-60 h-60 flex items-center justify-center text-sm text-slate-400">
             Membuat QR Code...
