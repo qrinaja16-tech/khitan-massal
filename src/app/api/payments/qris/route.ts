@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createMidtransQrisCharge } from "@/lib/midtrans";
 import { getAppSettings } from "@/lib/settings";
+import { getCustomPriceMap, normalizePriceKey } from "@/lib/custom-prices";
 import { recordActivity } from "@/lib/activity";
 
 const createQrisSchema = z.object({
@@ -80,14 +81,29 @@ export async function POST(request: NextRequest) {
 
     const selectedCount = parsed.data.selectedCount;
     const isAllBundle = Boolean(parsed.data.isAllBundle);
+    const customPrices = await getCustomPriceMap();
+    const customEntry = customPrices[normalizePriceKey(photo)];
+    const singleUnit =
+      customEntry?.singlePrice !== undefined
+        ? customEntry.singlePrice
+        : settings.effectivePhotoPrice;
+    const bundleUnit =
+      customEntry?.bundlePrice !== undefined
+        ? customEntry.bundlePrice
+        : settings.effectivePhotoPrice >= 8000
+          ? 25000
+          : settings.effectivePhotoPrice * 4;
+
     const amount =
-      settings.effectivePhotoPrice <= 0
+      singleUnit <= 0 && !isAllBundle
         ? 0
-        : selectedCount
-          ? isAllBundle || selectedCount >= 4
-            ? 25000
-            : selectedCount * 8000
-          : settings.effectivePhotoPrice;
+        : bundleUnit <= 0 && isAllBundle
+          ? 0
+          : selectedCount
+            ? isAllBundle || selectedCount >= 4
+              ? bundleUnit
+              : selectedCount * singleUnit
+            : singleUnit;
     if (amount <= 0) {
       return NextResponse.json(
         {

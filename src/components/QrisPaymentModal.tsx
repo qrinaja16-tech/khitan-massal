@@ -515,7 +515,7 @@ export function QrisPaymentModal({
 
   const mins = String(Math.floor(remainingSec / 60)).padStart(2, "0");
   const secs = String(remainingSec % 60).padStart(2, "0");
-  const displayAmount = order?.amount ?? (photo?.selectedCount ? (photo.isAllBundle || photo.selectedCount >= 4 ? 25000 : photo.selectedCount * 8000) : initialPrice ?? getPublicPhotoPrice());
+  const displayAmount = order?.amount ?? initialPrice ?? getPublicPhotoPrice();
 
   const statusMeta =
     status === "PAID"

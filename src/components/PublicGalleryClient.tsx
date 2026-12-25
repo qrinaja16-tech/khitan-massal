@@ -118,12 +118,17 @@ export function PublicGalleryClient({
     (PhotoDto & { selectedCount?: number; isAllBundle?: boolean }) | null
   >(null);
   const [paidTokens, setPaidTokens] = useState<Record<string, string>>({});
+  const [customPrices, setCustomPrices] = useState<
+    Record<string, { singlePrice?: number; bundlePrice?: number }>
+  >({});
   const [pendingQrisMap, setPendingQrisMap] = useState<
     Record<string, PendingQrisEntry>
   >({});
   const [cardSlideMap, setCardSlideMap] = useState<Record<string, number>>({});
   const touchStartXRef = useRef<number | null>(null);
   const swipedRef = useRef<boolean>(false);
+  const [lbDragX, setLbDragX] = useState<number>(0);
+  const [lbDragging, setLbDragging] = useState<boolean>(false);
   const [buyPickerGroup, setBuyPickerGroup] = useState<PhotoDto[] | null>(null);
   const [buyPickedIds, setBuyPickedIds] = useState<string[]>([]);
   const [buyConfirmTarget, setBuyConfirmTarget] = useState<{
@@ -333,6 +338,12 @@ export function PublicGalleryClient({
     const startTimer = setTimeout(() => {
       setNowMs(Date.now());
       setPendingQrisMap(getPendingQrisMap());
+      fetch("/api/admin/custom-prices", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.prices) setCustomPrices(d.prices);
+        })
+        .catch(() => {});
     }, 0);
     // Hanya update tiap 30 detik (bukan tiap 1 detik) agar tidak me-render ulang seluruh galeri terus-menerus
     const tick = setInterval(() => {
@@ -1284,8 +1295,13 @@ export function PublicGalleryClient({
                     photo.twibbonUrl || photo.rawUrl,
                     480
                   );
+                  const customEntry = customPrices[groupKey];
+                  const cardSinglePrice =
+                    customEntry?.singlePrice !== undefined
+                      ? customEntry.singlePrice
+                      : photoPrice;
                   const unlocked =
-                    photoPrice <= 0 || Boolean(paidTokens[photo.id]);
+                    cardSinglePrice <= 0 || Boolean(paidTokens[photo.id]);
                   const isPrinted = photo.status === "SELESAI_CETAK";
                   return (
                     <article
@@ -1312,7 +1328,7 @@ export function PublicGalleryClient({
                               }));
                             }
                           }}
-                          className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                          className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth touch-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                         >
                           {groupPhotos.map((gp) => (
                             <div
@@ -1445,7 +1461,7 @@ export function PublicGalleryClient({
                                 : "bg-amber-400/25 text-amber-200 border border-amber-300/35"
                             }`}
                           >
-                            {unlocked ? "HD ✓" : formatRupiah(photoPrice)}
+                            {unlocked ? "HD ✓" : formatRupiah(cardSinglePrice)}
                           </span>
                         </div>
                       </div>
@@ -1598,7 +1614,7 @@ export function PublicGalleryClient({
                                   photo,
                                   selectedCount: 1,
                                   isAllBundle: false,
-                                  totalHarga: 8000,
+                                  totalHarga: cardSinglePrice,
                                 });
                               }
                             }}
@@ -1883,40 +1899,70 @@ export function PublicGalleryClient({
               return (
                 <div className="px-4 pt-3 md:p-0 bg-slate-50/70 md:bg-transparent flex items-center justify-center shrink-0">
                   <div className="relative h-[42vh] sm:h-[46vh] md:h-[82vh] md:max-h-[680px] aspect-[639/1011] max-w-full rounded-2xl md:rounded-none overflow-hidden shadow-sm md:shadow-none ring-1 ring-slate-200/80 md:ring-0 bg-white">
-                    {/* Native Instagram scroll-snap di dalam modal Lightbox */}
+                    {/* Live Drag-Following Carousel (ikut kursor mouse & jari secara real-time) */}
                     <div
                       id="lightbox-photo-track"
-                      onScroll={(e) => {
+                      onPointerDown={(e) => {
                         if (lbGroup.length <= 1) return;
-                        const el = e.currentTarget;
-                        const nextIdx = Math.round(
-                          el.scrollLeft / Math.max(1, el.clientWidth)
-                        );
-                        const nextPhoto = lbGroup[nextIdx];
-                        if (nextPhoto && nextPhoto.id !== lightboxPhoto.id) {
-                          setLightboxPhoto(nextPhoto);
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        touchStartXRef.current = e.clientX;
+                        setLbDragging(true);
+                        setLbDragX(0);
+                      }}
+                      onPointerMove={(e) => {
+                        if (!lbDragging || touchStartXRef.current === null) return;
+                        setLbDragX(e.clientX - touchStartXRef.current);
+                      }}
+                      onPointerUp={(e) => {
+                        if (!lbDragging || touchStartXRef.current === null) return;
+                        const dx = e.clientX - touchStartXRef.current;
+                        touchStartXRef.current = null;
+                        setLbDragging(false);
+                        setLbDragX(0);
+                        if (Math.abs(dx) >= 45) {
+                          const targetIdx =
+                            dx < 0
+                              ? Math.min(lbGroup.length - 1, lbIdx + 1)
+                              : Math.max(0, lbIdx - 1);
+                          setLightboxPhoto(lbGroup[targetIdx]);
                         }
                       }}
-                      className="flex h-full w-full overflow-x-auto snap-x snap-mandatory scroll-smooth touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                      onPointerCancel={() => {
+                        touchStartXRef.current = null;
+                        setLbDragging(false);
+                        setLbDragX(0);
+                      }}
+                      className="h-full w-full overflow-hidden touch-pan-y cursor-grab active:cursor-grabbing select-none"
                     >
-                      {lbGroup.map((gp) => (
-                        <div key={gp.id} className="w-full h-full shrink-0 snap-center">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={toCloudinaryProtectedPreviewUrl(
-                              gp.twibbonUrl || gp.rawUrl,
-                              540
-                            )}
-                            alt={`Pratinjau #${gp.queueCode}`}
-                            loading="eager"
-                            decoding="async"
-                            draggable={false}
-                            className={`w-full h-full object-cover select-none pointer-events-none ${
-                              privacyBlur ? "blur-xl" : ""
-                            }`}
-                          />
-                        </div>
-                      ))}
+                      <div
+                        className={`flex h-full w-full ${
+                          lbDragging
+                            ? ""
+                            : "transition-transform duration-300 ease-out"
+                        }`}
+                        style={{
+                          transform: `translate3d(calc(-${lbIdx * 100}% + ${lbDragX}px), 0, 0)`,
+                        }}
+                      >
+                        {lbGroup.map((gp) => (
+                          <div key={gp.id} className="w-full h-full shrink-0">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={toCloudinaryProtectedPreviewUrl(
+                                gp.twibbonUrl || gp.rawUrl,
+                                540
+                              )}
+                              alt={`Pratinjau #${gp.queueCode}`}
+                              loading="eager"
+                              decoding="async"
+                              draggable={false}
+                              className={`w-full h-full object-cover select-none pointer-events-none ${
+                                privacyBlur ? "blur-xl" : ""
+                              }`}
+                            />
+                          </div>
+                        ))}
+                      </div>
                     </div>
                     {/* 1 layer watermark diagonal Adverta Media */}
                     <div
@@ -1942,19 +1988,9 @@ export function PublicGalleryClient({
                           type="button"
                           aria-label="Foto sebelumnya"
                           onClick={() => {
-                            const track = document.getElementById(
-                              "lightbox-photo-track"
-                            );
                             const targetIdx =
                               (lbIdx - 1 + lbGroup.length) % lbGroup.length;
-                            if (track) {
-                              track.scrollTo({
-                                left: targetIdx * track.clientWidth,
-                                behavior: "smooth",
-                              });
-                            } else {
-                              setLightboxPhoto(lbGroup[targetIdx]);
-                            }
+                            setLightboxPhoto(lbGroup[targetIdx]);
                           }}
                           className="absolute left-2.5 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer"
                         >
@@ -1964,18 +2000,8 @@ export function PublicGalleryClient({
                           type="button"
                           aria-label="Foto berikutnya"
                           onClick={() => {
-                            const track = document.getElementById(
-                              "lightbox-photo-track"
-                            );
                             const targetIdx = (lbIdx + 1) % lbGroup.length;
-                            if (track) {
-                              track.scrollTo({
-                                left: targetIdx * track.clientWidth,
-                                behavior: "smooth",
-                              });
-                            } else {
-                              setLightboxPhoto(lbGroup[targetIdx]);
-                            }
+                            setLightboxPhoto(lbGroup[targetIdx]);
                           }}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-slate-950/70 hover:bg-slate-950 text-white flex items-center justify-center cursor-pointer"
                         >
@@ -2033,35 +2059,34 @@ export function PublicGalleryClient({
                 </button>
               </div>
 
-              {/* Instagram Social Feed + Scrollable Comments + Input */}
+              {/* Instagram Social Feed — 1 Album (1-5 Foto) berbagi komentar & suka yang sama */}
               <div className="px-4 pb-3.5 pt-1 flex-1 min-h-0 flex flex-col">
-                <PhotoSocialSection
-                  key={lightboxPhoto.id}
-                  photoId={lightboxPhoto.id}
-                  queueCode={lightboxPhoto.queueCode}
-                  participantName={lightboxPhoto.participantName}
-                  slug={lightboxPhoto.slug}
-                  visitor={visitor}
-                  onVisitorAssigned={(v) => setVisitor(v)}
-                  initialLikeCount={
-                    photos.find((p) => p.id === lightboxPhoto.id)?.likeCount ??
-                    lightboxPhoto.likeCount ??
-                    0
-                  }
-                  initialLikedByMe={Boolean(
-                    photos.find((p) => p.id === lightboxPhoto.id)?.likedByMe ??
-                      lightboxPhoto.likedByMe
-                  )}
-                  initialComments={
-                    photos.find((p) => p.id === lightboxPhoto.id)?.comments ??
-                    lightboxPhoto.comments ??
-                    []
-                  }
-                  initialCommentDeleteWindowMinutes={commentDeleteWindowMinutes}
-                  onCountsChange={handleLightboxCountsChange}
-                  onToast={triggerToast}
-                  fillHeight
-                />
+                {(() => {
+                  const lbKey = getParticipantGroupKey(lightboxPhoto);
+                  const primaryAlbumPhoto =
+                    photos.find((p) => getParticipantGroupKey(p) === lbKey) ??
+                    lightboxPhoto;
+                  return (
+                    <PhotoSocialSection
+                      key={primaryAlbumPhoto.id}
+                      photoId={primaryAlbumPhoto.id}
+                      queueCode={primaryAlbumPhoto.queueCode}
+                      participantName={primaryAlbumPhoto.participantName}
+                      slug={primaryAlbumPhoto.slug}
+                      visitor={visitor}
+                      onVisitorAssigned={(v) => setVisitor(v)}
+                      initialLikeCount={primaryAlbumPhoto.likeCount ?? 0}
+                      initialLikedByMe={Boolean(primaryAlbumPhoto.likedByMe)}
+                      initialComments={primaryAlbumPhoto.comments ?? []}
+                      initialCommentDeleteWindowMinutes={
+                        commentDeleteWindowMinutes
+                      }
+                      onCountsChange={handleLightboxCountsChange}
+                      onToast={triggerToast}
+                      fillHeight
+                    />
+                  );
+                })()}
 
                 <div className="mt-3 flex flex-col gap-2 shrink-0">
                   {(() => {
@@ -2105,7 +2130,10 @@ export function PublicGalleryClient({
                               photo: lightboxPhoto,
                               selectedCount: 1,
                               isAllBundle: false,
-                              totalHarga: 8000,
+                              totalHarga:
+                                customPrices[lbKey]?.singlePrice !== undefined
+                                  ? (customPrices[lbKey].singlePrice as number)
+                                  : photoPrice,
                             });
                           }
                         }}
@@ -2145,13 +2173,25 @@ export function PublicGalleryClient({
 
       {/* Modal Pilih Foto Mana Saja Lalu Bayar QRIS */}
       {buyPickerGroup && buyPickerGroup.length > 0 && (() => {
+        const pickerKey = getParticipantGroupKey(buyPickerGroup[0]);
+        const pickerCustom = customPrices[pickerKey];
+        const unitPrice =
+          pickerCustom?.singlePrice !== undefined
+            ? pickerCustom.singlePrice
+            : photoPrice;
+        const allBundlePrice =
+          pickerCustom?.bundlePrice !== undefined
+            ? pickerCustom.bundlePrice
+            : photoPrice >= 8000
+              ? 25000
+              : photoPrice * 4;
         const allSelected = buyPickedIds.length === buyPickerGroup.length;
         const totalHarga =
           buyPickedIds.length === 0
             ? 0
             : buyPickedIds.length >= 4 || allSelected
-              ? 25000
-              : buyPickedIds.length * 8000;
+              ? allBundlePrice
+              : buyPickedIds.length * unitPrice;
         return (
           <div
             className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
@@ -2167,7 +2207,7 @@ export function PublicGalleryClient({
                       Pilih Foto • {buyPickerGroup[0].participantName}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      1 Foto Rp 8.000 • Semua ({buyPickerGroup.length} Foto) Rp 25.000
+                      1 Foto {formatRupiah(unitPrice)} • Semua ({buyPickerGroup.length} Foto) {formatRupiah(allBundlePrice)}
                     </p>
                   </div>
                   <button
@@ -2233,19 +2273,34 @@ export function PublicGalleryClient({
                 })}
               </div>
 
-              {/* No. 2: Pemicu Hemat Otomatis */}
-              {buyPickedIds.length === 3 && buyPickerGroup.length >= 4 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBuyPickedIds(buyPickerGroup.map((g) => g.id))
-                  }
-                  className="w-full rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-2 text-[11px] font-extrabold text-amber-900 text-center transition cursor-pointer"
-                >
-                  Tambah Rp 1.000 saja dapat SEMUA {buyPickerGroup.length} foto (Rp 25.000) — Hemat Rp{" "}
-                  {(buyPickerGroup.length * 8 - 25).toLocaleString("id-ID")}.000!
-                </button>
-              )}
+              {/* Kalimat Pintar Otomatis: menghitung dinamis dari harga 1 foto & harga 1 album */}
+              {(() => {
+                const normalAll = buyPickerGroup.length * unitPrice;
+                const hemat = normalAll - allBundlePrice;
+                const diff = allBundlePrice - totalHarga;
+                if (
+                  allSelected ||
+                  buyPickedIds.length === 0 ||
+                  buyPickerGroup.length <= 1 ||
+                  hemat <= 0 ||
+                  diff > unitPrice
+                ) {
+                  return null;
+                }
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBuyPickedIds(buyPickerGroup.map((g) => g.id))
+                    }
+                    className="w-full rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-2 text-[11px] font-extrabold text-amber-900 text-center transition cursor-pointer"
+                  >
+                    {diff > 0
+                      ? `Tambah ${formatRupiah(diff)} saja dapat SEMUA ${buyPickerGroup.length} foto (${formatRupiah(allBundlePrice)}) — Hemat ${formatRupiah(hemat)}!`
+                      : `Ambil SEMUA ${buyPickerGroup.length} foto cuma ${formatRupiah(allBundlePrice)} — Hemat ${formatRupiah(hemat)}!`}
+                  </button>
+                );
+              })()}
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <button

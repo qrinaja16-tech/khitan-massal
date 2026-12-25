@@ -662,7 +662,7 @@ export function PhotoSocialSection({
         <form onSubmit={handleSubmitComment} className="space-y-1">
           <div className="relative flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 focus-within:bg-white focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-600/15 px-3 py-1.5 transition overflow-hidden">
             {postingComment && (
-              <div className="absolute inset-0 z-10 bg-emerald-50/95 backdrop-blur-xs flex items-center justify-center gap-2">
+              <div className="absolute inset-0 z-10 rounded-full bg-emerald-50 flex items-center justify-center gap-2">
                 <span className="inline-flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:-0.3s]" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:-0.15s]" />
@@ -675,7 +675,7 @@ export function PhotoSocialSection({
             )}
             {!postingComment && actionFeedback && (
               <div
-                className={`absolute inset-0 z-10 flex items-center justify-center gap-1.5 animate-in fade-in zoom-in-95 duration-200 ${
+                className={`absolute inset-0 z-10 rounded-full flex items-center justify-center gap-1.5 ${
                   actionFeedback.type === "sent"
                     ? "bg-emerald-600 text-white"
                     : "bg-slate-900 text-white"

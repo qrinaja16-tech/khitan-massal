@@ -83,12 +83,14 @@ import {
 } from "@/components/ActivityLineChart";
 import { AdminPaymentsPanel } from "@/components/AdminPaymentsPanel";
 import { AdminIpMonitorPanel } from "@/components/AdminIpMonitorPanel";
+import { AdminCustomPricePanel } from "@/components/AdminCustomPricePanel";
 
 type AdminTab =
   | "queue"
   | "umum"
   | "history"
   | "payments"
+  | "social"
   | "security"
   | "activity"
   | "users"
@@ -780,7 +782,7 @@ export function AdminDashboardClient({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (activeTab === "activity") {
+      if (activeTab === "activity" || activeTab === "social") {
         void fetchActivityLogs();
         void fetchBlockedIps();
         void fetchAdminComments();
@@ -1491,6 +1493,11 @@ export function AdminDashboardClient({
       id: "payments",
       label: "Keuangan & Payment Gateway",
       icon: <Banknote className="w-4 h-4" />,
+    },
+    {
+      id: "social",
+      label: "Kelola Medsos (Komen & Like)",
+      icon: <MessageCircle className="w-4 h-4" />,
     },
     {
       id: "security",
@@ -2697,87 +2704,115 @@ export function AdminDashboardClient({
                           </td>
                         </tr>
                       ) : (
-                        photos.map((p) => (
-                          <tr key={p.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-4">
-                              <div className="flex items-center gap-3">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={p.twibbonUrl || p.rawUrl}
-                                  alt={`#${p.queueCode}`}
-                                  className="w-10 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
-                                />
-                                <div>
-                                  <p className="font-mono font-extrabold text-slate-900">
-                                    #{p.queueCode}.JPG
-                                  </p>
-                                  <p className="text-[11px] font-semibold text-emerald-700">
-                                    {p.participantName || "Tanpa Nama"}
-                                  </p>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px] whitespace-nowrap">
-                                ✓ {formatWibDateTimeShort(p.capturedAt)}
-                              </span>
-                              <p className="text-[10px] text-slate-400 mt-0.5">
-                                {p.capturedBy || "Panitia"}
-                              </p>
-                            </td>
-                            <td className="py-3 px-4">
-                              {p.twibbonAppliedAt || p.twibbonUrl ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
-                                  ✓{" "}
-                                  {p.twibbonAppliedAt
-                                    ? formatWibDateTimeShort(p.twibbonAppliedAt)
-                                    : "Selesai"}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold text-[11px]">
-                                  Menunggu
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4">
-                              {p.status === "SELESAI_CETAK" ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
-                                  ✓{" "}
-                                  {p.printedAt
-                                    ? formatWibDateTimeShort(p.printedAt)
-                                    : "Dicetak"}
-                                </span>
-                              ) : p.status === "SIAP_CETAK" ? (
-                                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 font-bold text-[11px]">
-                                  Siap Cetak
-                                </span>
-                              ) : (
-                                <span className="text-slate-400 text-[11px]">
-                                  Belum
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4">
-                              {p.isPublished ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
-                                  ✓ Publik
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-bold text-[11px]">
-                                  Privat
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdatePhoto(p.id, {
-                                    isPickedUp: !p.isPickedUp,
-                                  })
-                                }
-                                className={`px-2 py-0.5 rounded-full font-bold text-[11px] cursor-pointer transition ${p.isPickedUp
-                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        (() => {
+                          const folderMap = new Map<string, PhotoDto[]>();
+                          for (const item of photos) {
+                            const key = (item.participantName || item.queueCode)
+                              .trim()
+                              .replace(/\s+/g, " ")
+                              .toLowerCase();
+                            const list = folderMap.get(key) ?? [];
+                            list.push(item);
+                            folderMap.set(key, list);
+                          }
+                          return Array.from(folderMap.entries()).flatMap(
+                            ([folderKey, folderPhotos]) => {
+                              const allPublished = folderPhotos.every(
+                                (fp) => fp.isPublished
+                              );
+                              const folderTitle =
+                                folderPhotos[0]?.participantName ||
+                                `Peserta #${folderPhotos[0]?.queueCode}`;
+                              const rows = folderPhotos.map((p) => (
+                                <tr key={p.id} className="hover:bg-slate-50/70">
+                                  <td className="py-3 px-4">
+                                    <div className="flex items-center gap-3">
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={p.twibbonUrl || p.rawUrl}
+                                        alt={`#${p.queueCode}`}
+                                        className="w-10 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
+                                      />
+                                      <div>
+                                        <p className="font-mono font-extrabold text-slate-900">
+                                          #{p.queueCode}.JPG
+                                        </p>
+                                        <p className="text-[11px] font-semibold text-emerald-700">
+                                          {p.participantName || "Tanpa Nama"}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px] whitespace-nowrap">
+                                      ✓ {formatWibDateTimeShort(p.capturedAt)}
+                                    </span>
+                                    <p className="text-[10px] text-slate-400 mt-0.5">
+                                      {p.capturedBy || "Panitia"}
+                                    </p>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    {p.twibbonAppliedAt || p.twibbonUrl ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
+                                        ✓{" "}
+                                        {p.twibbonAppliedAt
+                                          ? formatWibDateTimeShort(
+                                              p.twibbonAppliedAt
+                                            )
+                                          : "Selesai"}
+                                      </span>
+                                    ) : (
+                                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold text-[11px]">
+                                        Menunggu
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    {p.status === "SELESAI_CETAK" ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold text-[11px]">
+                                        ✓{" "}
+                                        {p.printedAt
+                                          ? formatWibDateTimeShort(p.printedAt)
+                                          : "Dicetak"}
+                                      </span>
+                                    ) : p.status === "SIAP_CETAK" ? (
+                                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 font-bold text-[11px]">
+                                        Siap Cetak
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400 text-[11px]">
+                                        Belum
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdatePhoto(p.id, {
+                                          isPublished: !p.isPublished,
+                                        })
+                                      }
+                                      title="Klik untuk ubah status publikasi foto ini"
+                                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold text-[11px] cursor-pointer transition border ${
+                                        p.isPublished
+                                          ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                                          : "bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200"
+                                      }`}
+                                    >
+                                      {p.isPublished ? "✓ Publik" : "Privat"}
+                                    </button>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdatePhoto(p.id, {
+                                          isPickedUp: !p.isPickedUp,
+                                        })
+                                      }
+                                      className={`px-2 py-0.5 rounded-full font-bold text-[11px] cursor-pointer transition ${p.isPickedUp
+                                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                                   : "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
                                   }`}
                               >
@@ -2811,7 +2846,85 @@ export function AdminDashboardClient({
                               </div>
                             </td>
                           </tr>
-                        ))
+                              ));
+                              if (folderPhotos.length <= 1) return rows;
+                              return [
+                                <tr
+                                  key={`folder-${folderKey}`}
+                                  className="bg-slate-50/90 border-t-2 border-slate-200"
+                                >
+                                  <td colSpan={4} className="py-2 px-4">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-extrabold text-slate-900">
+                                        Folder: {folderTitle}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                                        {folderPhotos.length} Foto
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td colSpan={3} className="py-2 px-4 text-right">
+                                    <div className="inline-flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextVal = !allPublished;
+                                          void Promise.all(
+                                            folderPhotos.map((fp) =>
+                                              handleUpdatePhoto(fp.id, {
+                                                isPublished: nextVal,
+                                              })
+                                            )
+                                          );
+                                        }}
+                                        className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                                          allPublished
+                                            ? "bg-white hover:bg-amber-50 text-amber-800 border-amber-200"
+                                            : "bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700"
+                                        }`}
+                                      >
+                                        {allPublished
+                                          ? `Sembunyikan Folder (${folderPhotos.length})`
+                                          : `Publikasikan Folder (${folderPhotos.length})`}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          if (
+                                            !confirm(
+                                              `Yakin hapus seluruh folder "${folderTitle}" (${folderPhotos.length} foto)? Tindakan ini tidak bisa dibatalkan.`
+                                            )
+                                          ) {
+                                            return;
+                                          }
+                                          for (const fp of folderPhotos) {
+                                            await fetch(
+                                              `/api/photos/${encodeURIComponent(fp.id)}`,
+                                              { method: "DELETE" }
+                                            );
+                                          }
+                                          setPhotos((prev) =>
+                                            prev.filter(
+                                              (item) =>
+                                                !folderPhotos.some(
+                                                  (fp) => fp.id === item.id
+                                                )
+                                            )
+                                          );
+                                        }}
+                                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[11px] font-extrabold transition cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Hapus Folder</span>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>,
+                                ...rows,
+                              ];
+                            }
+                          );
+                        })()
                       )}
                     </tbody>
                   </table>
@@ -2824,6 +2937,121 @@ export function AdminDashboardClient({
           {activeTab === "payments" && (
             <div className="space-y-4">
               <AdminPaymentsPanel photos={photos} />
+            </div>
+          )}
+
+          {activeTab === "social" && (
+            <div className="space-y-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                      <MessageCircle className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-950">
+                        Kelola Medsos (Komentar &amp; Suka)
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Pantau doa, komentar pengunjung, total suka, hapus spam, atau blokir IP
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void fetchAdminComments()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {/* 3 Kartu Ringkasan Medsos */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 p-3.5">
+                    <p className="text-[11px] font-bold text-emerald-800">
+                      Total Komentar
+                    </p>
+                    <p className="text-xl font-extrabold text-emerald-950 mt-1 tabular-nums">
+                      {adminComments.length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-rose-50/80 border border-rose-200 p-3.5">
+                    <p className="text-[11px] font-bold text-rose-800">
+                      Total Suka (Like)
+                    </p>
+                    <p className="text-xl font-extrabold text-rose-950 mt-1 tabular-nums">
+                      {photos.reduce((sum, p) => sum + (p.likeCount ?? 0), 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5">
+                    <p className="text-[11px] font-bold text-slate-600">
+                      IP Terblokir
+                    </p>
+                    <p className="text-xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                      {blockedIps.length}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Daftar Komentar Publik */}
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {adminComments.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-400 font-medium">
+                      Belum ada komentar pengunjung.
+                    </div>
+                  ) : (
+                    adminComments.map((c) => (
+                      <div
+                        key={c.id}
+                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-extrabold text-slate-900">
+                              {c.visitorName}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                              #{c.queueCode} • {c.participantName || "Peserta"}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              IP: {c.ipAddress}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-700 break-words">
+                            {c.content}
+                          </p>
+                          <p className="text-[10px] text-slate-400">
+                            {formatWibDateTimeShort(c.createdAt)} WIB
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {c.ipAddress && c.ipAddress !== "-" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleBlockIp(c.ipAddress)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-bold cursor-pointer"
+                            >
+                              Blokir IP
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleModerateDeleteComment(c.photoId, c.id)
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -2910,163 +3138,6 @@ export function AdminDashboardClient({
 
               {/* Line Chart Statistics */}
             <ActivityLineChart data={hourlyStats} />
-
-              {/* Panel IP Terblokir (1-Klik Buka Blokir) */}
-              {blockedIps.length > 0 && (
-                <div className="bg-rose-50/80 border border-rose-200 rounded-2xl p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
-                      <h3 className="text-xs font-extrabold text-rose-900">
-                        IP Terblokir ({blockedIps.length})
-                      </h3>
-                    </div>
-                    <span className="text-[11px] text-rose-700">
-                      Perangkat dengan IP ini tidak bisa memberi like atau komentar
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {blockedIps.map((b) => (
-                      <div
-                        key={b.id}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs shadow-2xs"
-                      >
-                        <span className="font-mono font-bold text-rose-900">
-                          {b.ipAddress}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={busyIp === b.ipAddress}
-                          onClick={() => void handleUnblockIp(b.ipAddress)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-800 transition cursor-pointer disabled:opacity-50"
-                        >
-                          <ShieldCheck className="w-3 h-3" />
-                          Buka Blokir
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Panel Moderasi Komentar Khusus */}
-              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
-                  <div className="flex items-center gap-2">
-                    <MessageCircle className="w-4 h-4 text-blue-900" />
-                    <div>
-                      <h3 className="text-xs font-extrabold text-slate-900">
-                        Moderasi Komentar Publik ({adminComments.length})
-                      </h3>
-                      <p className="text-[11px] text-slate-500">
-                        Pantau seluruh komentar terbaru dari semua foto — hapus komentar atau blokir IP spam dengan 1 klik.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void fetchAdminComments()}
-                    disabled={loadingModeration}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer"
-                  >
-                    <RefreshCw
-                      className={`w-3 h-3 ${loadingModeration ? "animate-spin" : ""}`}
-                    />
-                    Muat Ulang
-                  </button>
-                </div>
-
-                {adminComments.length === 0 ? (
-                  <p className="py-6 px-4 text-center text-xs text-slate-400">
-                    Belum ada komentar pengunjung yang masuk.
-                  </p>
-                ) : (
-                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-                    {adminComments.map((c) => {
-                      const isBlocked = blockedIpSet.has(c.ipAddress);
-                      return (
-                        <div
-                          key={c.id}
-                          className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70"
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                              <span className="font-extrabold text-slate-900">
-                                {c.visitorName}
-                              </span>
-                              <span className="text-slate-400">di</span>
-                              <span className="px-1.5 py-0.5 rounded-md bg-blue-50 border border-blue-100 font-mono font-bold text-blue-900 text-[10px]">
-                                #{c.queueCode}
-                                {c.participantName
-                                  ? ` • ${c.participantName}`
-                                  : ""}
-                              </span>
-                              <span className="font-mono text-[10px] text-slate-500">
-                                IP: {c.ipAddress}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                • {formatWibDateTimeShort(c.createdAt)} WIB
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-700 break-words">
-                              {c.content}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {isBlockableIp(c.ipAddress) &&
-                              (isBlocked ? (
-                                <button
-                                  type="button"
-                                  disabled={busyIp === c.ipAddress}
-                                  onClick={() =>
-                                    void handleUnblockIp(c.ipAddress)
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-bold text-emerald-800 transition cursor-pointer disabled:opacity-50"
-                                >
-                                  <ShieldCheck className="w-3.5 h-3.5" />
-                                  Buka IP
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={busyIp === c.ipAddress}
-                                  onClick={() =>
-                                    void handleBlockIp(
-                                      c.ipAddress,
-                                      `Komentar di #${c.queueCode}`
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-900 transition cursor-pointer disabled:opacity-50"
-                                >
-                                  <Ban className="w-3.5 h-3.5" />
-                                  Blokir IP
-                                </button>
-                              ))}
-
-                            <button
-                              type="button"
-                              disabled={deletingCommentId === c.id}
-                              onClick={() =>
-                                void handleModerateDeleteComment(
-                                  c.photoId,
-                                  c.id
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-bold text-rose-700 transition cursor-pointer disabled:opacity-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              {deletingCommentId === c.id
-                                ? "Menghapus..."
-                                : "Hapus"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
 
             {/* Category Filter Pills */}
               <div className="flex flex-wrap gap-2">
@@ -4210,7 +4281,10 @@ export function AdminDashboardClient({
 
           {/* TAB: HARGA FOTO & QRIS */}
           {activeTab === "pricing" && (
-            <div className="max-w-2xl mx-auto space-y-5">
+            <div className="max-w-4xl mx-auto space-y-5">
+              {/* Harga Khusus Per Album / Per Foto */}
+              <AdminCustomPricePanel photos={photos} />
+
               <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>

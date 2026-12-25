@@ -88,6 +88,14 @@ export function PanitiaCaptureClient({
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
+  const [shutterFlash, setShutterFlash] = useState(false);
+  const [previewModalItem, setPreviewModalItem] = useState<{
+    id: string;
+    previewUrl: string;
+    index: number;
+  } | null>(null);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [capturedItems, setCapturedItems] = useState<
     Array<{ id: string; blob: Blob; previewUrl: string }>
   >([]);
@@ -138,31 +146,48 @@ export function PanitiaCaptureClient({
     }
 
     try {
+      const videoConstraints: MediaTrackConstraints = selectedDeviceId
+        ? {
+            deviceId: { exact: selectedDeviceId },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          }
+        : {
+            facingMode: mode,
+            aspectRatio: { ideal: 0.75 },
+            width: { ideal: 1080 },
+            height: { ideal: 1440 },
+          };
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: mode,
-          aspectRatio: { ideal: 0.75 },
-          width: { ideal: 1080 },
-          height: { ideal: 1440 },
-        },
+        video: videoConstraints,
         audio: false,
       });
       streamRef.current = stream;
-      const trackSettings = stream.getVideoTracks()[0]?.getSettings?.();
+      const track = stream.getVideoTracks()[0];
+      const trackSettings = track?.getSettings?.();
       const actualFacing = trackSettings?.facingMode;
-      // Balik kiri ↔ kanan secara otomatis bila kamera depan ("user") atau webcam laptop (undefined)
-      setFlipHorizontal(actualFacing !== "environment");
+      const labelLower = (track?.label || "").toLowerCase();
+      const isExternalCam =
+        labelLower.includes("eos") ||
+        labelLower.includes("canon") ||
+        labelLower.includes("usb") ||
+        actualFacing === "environment";
+      setFlipHorizontal(!isExternalCam);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
       setCameraReady(true);
+      const allDevices = await navigator.mediaDevices
+        .enumerateDevices()
+        .catch(() => []);
+      setVideoDevices(allDevices.filter((d) => d.kind === "videoinput"));
     } catch {
       setCameraError(
         "Izin kamera ditolak atau perangkat tidak memiliki kamera. Anda tetap bisa unggah file JPG."
       );
     }
-  }, []);
+  }, [selectedDeviceId]);
 
   useEffect(() => {
     if (activeTab !== "capture" || !canCapture) return;
@@ -263,6 +288,8 @@ export function PanitiaCaptureClient({
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
+        setShutterFlash(true);
+        setTimeout(() => setShutterFlash(false), 180);
         const url = URL.createObjectURL(blob);
         setCapturedItems((prev) => {
           if (prev.length >= 5) {
@@ -415,11 +442,15 @@ export function PanitiaCaptureClient({
           .replace(/\s+/g, "-")}`
       : "";
 
+    const resolvedParticipantName =
+      participantName.trim() ||
+      (itemsToUpload.length > 1 ? `Peserta #${nextQueueCode}` : "");
+
     const offlineSnapshots = itemsToUpload.map((it, idx) => ({
       id: `off-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
       blob: it.blob,
       fileName: `${nextQueueCode}${safeFilePart}-${idx + 1}.jpg`,
-      participantName: participantName.trim(),
+      participantName: resolvedParticipantName,
       parentWhatsapp: parentWhatsapp.trim(),
       deviceLabel,
       sessionId: activeSession?.id || null,
@@ -815,7 +846,7 @@ export function PanitiaCaptureClient({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-4xl w-full mx-auto space-y-5">
+      <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-4">
         {offlineQueue.length > 0 && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
             <div className="flex items-center gap-2.5">
@@ -861,7 +892,7 @@ export function PanitiaCaptureClient({
           </div>
         )}
         {activeTab === "capture" && canCapture && (
-          <div className="max-w-xl mx-auto space-y-4">
+          <div className="max-w-5xl mx-auto space-y-4">
             {/* Session & Device Cards */}
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xs">
@@ -915,7 +946,13 @@ export function PanitiaCaptureClient({
                 </span>
               </div>
 
-              <div className="relative aspect-[3/4] w-full bg-slate-950 rounded-2xl overflow-hidden border border-slate-800">
+              {/* Layout 1 Layar Desktop (Kiri Kamera Live, Kanan Kontrol & Preview 1-5 Foto) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-6 relative aspect-[3/4] max-h-[70vh] w-full mx-auto bg-slate-950 rounded-2xl overflow-hidden border border-slate-800">
+                {/* Animasi Kilat Jepretan Kamera (Shutter Flash) */}
+                {shutterFlash && (
+                  <div className="pointer-events-none absolute inset-0 z-40 bg-white/90 transition-opacity duration-150" />
+                )}
                 {capturedPreviewUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -980,7 +1017,32 @@ export function PanitiaCaptureClient({
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <div className="lg:col-span-6 space-y-3">
+                {/* Pilih Sumber Kamera (Kamera Laptop / Canon EOS Webcam Utility) */}
+                {videoDevices.length > 1 && (
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="camera-device-select"
+                      className="text-[11px] font-bold text-slate-600 shrink-0"
+                    >
+                      Kamera:
+                    </label>
+                    <select
+                      id="camera-device-select"
+                      value={selectedDeviceId}
+                      onChange={(e) => setSelectedDeviceId(e.target.value)}
+                      className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 outline-none focus:border-emerald-600"
+                    >
+                      <option value="">Otomatis (Kamera Default)</option>
+                      {videoDevices.map((d, idx) => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label || `Kamera ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 {/* Tombol Cekrek (maks 5 foto) + Pilih 1-5 Foto dari Penyimpanan/DSLR */}
                 <div className="grid grid-cols-1 gap-2.5">
                   <button
@@ -1027,11 +1089,18 @@ export function PanitiaCaptureClient({
                         Hapus Semua
                       </button>
                     </div>
-                    <div className="grid grid-cols-5 gap-2">
+                    <div className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x">
                       {capturedItems.map((item, idx) => (
                         <div
                           key={item.id}
-                          className="relative aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                          onClick={() =>
+                            setPreviewModalItem({
+                              id: item.id,
+                              previewUrl: item.previewUrl,
+                              index: idx + 1,
+                            })
+                          }
+                          className="relative w-24 sm:w-28 shrink-0 snap-start aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 hover:border-emerald-500 bg-slate-100 cursor-pointer transition"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
@@ -1044,7 +1113,10 @@ export function PanitiaCaptureClient({
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleRemoveCapturedItem(item.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveCapturedItem(item.id);
+                            }}
                             aria-label={`Hapus foto ${idx + 1}`}
                             className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center cursor-pointer"
                           >
@@ -1123,7 +1195,61 @@ export function PanitiaCaptureClient({
                   </div>
                 )}
               </div>
+              </div>
             </section>
+          </div>
+        )}
+
+        {/* Modal Preview Besar saat thumbnail Foto Siap Kirim diklik */}
+        {previewModalItem && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+            onClick={() => setPreviewModalItem(null)}
+          >
+            <div
+              className="w-full max-w-sm bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-extrabold text-slate-900">
+                  Preview Foto #{previewModalItem.index}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewModalItem(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+              <div className="aspect-[3/4] bg-slate-950">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewModalItem.previewUrl}
+                  alt={`Preview Foto ${previewModalItem.index}`}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="p-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemoveCapturedItem(previewModalItem.id);
+                    setPreviewModalItem(null);
+                  }}
+                  className="flex-1 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-extrabold transition cursor-pointer"
+                >
+                  Hapus Foto Ini
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewModalItem(null)}
+                  className="flex-1 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold transition cursor-pointer"
+                >
+                  Oke, Bagus ✓
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

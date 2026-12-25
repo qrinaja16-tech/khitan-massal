@@ -176,27 +176,23 @@ $doc = New-Object System.Drawing.Printing.PrintDocument
 $doc.PrinterSettings.PrinterName = $printerName
 $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
-if ($paperMode -eq "A4_2UP") {
-  $doc.DefaultPageSettings.Landscape = $true
-  $a4 = $doc.PrinterSettings.PaperSizes | Where-Object { $_.Kind -eq [System.Drawing.Printing.PaperKind]::A4 } | Select-Object -First 1
-  if ($a4) { $doc.DefaultPageSettings.PaperSize = $a4 }
-} else {
-  $doc.DefaultPageSettings.Landscape = $false
-  $a5 = $doc.PrinterSettings.PaperSizes | Where-Object { $_.Kind -eq [System.Drawing.Printing.PaperKind]::A5 } | Select-Object -First 1
-  if ($a5) { $doc.DefaultPageSettings.PaperSize = $a5 }
-}
+# Selalu cetak A4 Landscape agar baik 2-up maupun 1-up A5 posisinya identik (separuh A4, tidak berdiri)
+$doc.DefaultPageSettings.Landscape = $true
+$a4 = $doc.PrinterSettings.PaperSizes | Where-Object { $_.Kind -eq [System.Drawing.Printing.PaperKind]::A4 } | Select-Object -First 1
+if ($a4) { $doc.DefaultPageSettings.PaperSize = $a4 }
 
-$doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(15, 15, 15, 15)
+$doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
 
 $img = [System.Drawing.Image]::FromFile($filePath)
 $doc.add_PrintPage({
   param($sender, $e)
-  $bounds = $e.MarginBounds
+  $bounds = $e.PageBounds
   $ratio = [Math]::Min($bounds.Width / $img.Width, $bounds.Height / $img.Height)
   $w = [int]($img.Width * $ratio)
   $h = [int]($img.Height * $ratio)
-  $x = $bounds.X + [int](($bounds.Width - $w) / 2)
-  $y = $bounds.Y + [int](($bounds.Height - $h) / 2)
+  $x = [int](($bounds.Width - $w) / 2)
+  $y = [int](($bounds.Height - $h) / 2)
+  $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
   $e.Graphics.DrawImage($img, $x, $y, $w, $h)
   $e.HasMorePages = $false
 })

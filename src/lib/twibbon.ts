@@ -177,8 +177,8 @@ export function renderTwibbonCanvas(options: {
     const topBandH = Math.max(26, Math.round(boxW * 0.19));
     const bottomBandH = Math.max(28, Math.round(boxW * 0.21));
     const boxH = topBandH + qrInner + bottomBandH;
-    const marginX = Math.round(width * 0.03);
-    const marginBottom = Math.round(height * 0.02);
+    const marginX = Math.round(width * 0.015);
+    const marginBottom = Math.round(height * 0.014);
     const boxX = marginX;
     const boxY = height - boxH - marginBottom;
 
@@ -196,7 +196,7 @@ export function renderTwibbonCanvas(options: {
     ctx.stroke();
 
     // Teks atas: "BUTUH FOTO?"
-    const headerFontPx = Math.max(14, Math.round(boxW * 0.11));
+    const headerFontPx = Math.max(10, Math.round(boxW * 0.095));
     ctx.fillStyle = "#0F172A";
     ctx.font = `800 ${headerFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.textAlign = "center";
@@ -235,7 +235,7 @@ export function renderTwibbonCanvas(options: {
     );
     ctx.fill();
 
-    const footerFontPx = Math.max(13, Math.round(boxW * 0.105));
+    const footerFontPx = Math.max(9, Math.round(boxW * 0.088));
     ctx.fillStyle = "#FFFFFF";
     ctx.font = `800 ${footerFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.textAlign = "center";

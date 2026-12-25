@@ -73,14 +73,9 @@ async function composePrintSheetJpg(options: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas tidak tersedia.");
 
-  // High-res print canvas (~210-300 DPI)
-  if (paperMode === "A4_2UP") {
-    canvas.width = 2480;
-    canvas.height = 1754;
-  } else {
-    canvas.width = 1748;
-    canvas.height = 2480;
-  }
+  // High-res print canvas A4 Landscape (baik 2-up maupun 1-up A5 selalu posisi sama di separuh kiri A4)
+  canvas.width = 2480;
+  canvas.height = 1754;
 
   ctx.fillStyle = "#FFFFFF";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -129,26 +124,20 @@ async function composePrintSheetJpg(options: {
     }
   };
 
-  const margin = 70;
-  if (paperMode === "A4_2UP") {
-    const gap = 70;
-    const slotW = (canvas.width - margin * 2 - gap) / 2;
-    const slotH = canvas.height - margin * 2;
-    await drawSlot(photo1RawUrl, photo1QrUrl, margin, margin, slotW, slotH);
-    if (photo2RawUrl) {
-      await drawSlot(
-        photo2RawUrl,
-        photo2QrUrl,
-        margin + slotW + gap,
-        margin,
-        slotW,
-        slotH
-      );
-    }
-  } else {
-    const slotW = canvas.width - margin * 2;
-    const slotH = canvas.height - margin * 2;
-    await drawSlot(photo1RawUrl, photo1QrUrl, margin, margin, slotW, slotH);
+  const margin = 16;
+  const gap = 20;
+  const slotW = (canvas.width - margin * 2 - gap) / 2;
+  const slotH = canvas.height - margin * 2;
+  await drawSlot(photo1RawUrl, photo1QrUrl, margin, margin, slotW, slotH);
+  if (paperMode === "A4_2UP" && photo2RawUrl) {
+    await drawSlot(
+      photo2RawUrl,
+      photo2QrUrl,
+      margin + slotW + gap,
+      margin,
+      slotW,
+      slotH
+    );
   }
 
   return canvasToJpgBlob(canvas, 0.95);
@@ -456,8 +445,8 @@ export function PrintSheetModal({
       <style>{`
         @media print {
           @page {
-            size: ${paperMode === "A4_2UP" ? "A4 landscape" : "A5 portrait"};
-            margin: 6mm;
+            size: A4 landscape;
+            margin: 0;
           }
           body {
             background: #ffffff !important;
@@ -956,11 +945,11 @@ export function PrintSheetModal({
                         {showPersonalQr && (
                           <div
                             style={{ width: `${qrSizePercent}%` }}
-                            className="absolute bottom-[2%] left-[3%] bg-white px-[1.4%] py-[1.2%] rounded-md shadow-md border border-slate-300 flex flex-col items-center gap-[2px]"
+                            className="absolute bottom-[1.4%] left-[1.5%] bg-white px-[1.2%] py-[1%] rounded-md shadow-md border border-slate-300 flex flex-col items-center gap-[2px] overflow-hidden"
                           >
                             <span
                               style={{
-                                fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.34))}px`,
+                                fontSize: `${Math.max(4.5, Math.round(qrSizePercent * 0.25))}px`,
                               }}
                               className="font-extrabold text-slate-900 leading-none tracking-tight whitespace-nowrap"
                             >
@@ -978,7 +967,7 @@ export function PrintSheetModal({
                             </div>
                             <span
                               style={{
-                                fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.32))}px`,
+                                fontSize: `${Math.max(4.5, Math.round(qrSizePercent * 0.23))}px`,
                               }}
                               className="w-full text-center py-[2px] rounded bg-emerald-700 text-white font-extrabold leading-none tracking-tight whitespace-nowrap"
                             >
@@ -1027,11 +1016,11 @@ export function PrintSheetModal({
                       {showPersonalQr && (
                         <div
                           style={{ width: `${qrSizePercent}%` }}
-                          className="absolute bottom-[2%] left-[3%] bg-white px-[1.4%] py-[1.2%] rounded-md shadow-md border border-slate-300 flex flex-col items-center gap-[2px]"
+                          className="absolute bottom-[1.4%] left-[1.5%] bg-white px-[1.2%] py-[1%] rounded-md shadow-md border border-slate-300 flex flex-col items-center gap-[2px] overflow-hidden"
                         >
                           <span
                             style={{
-                              fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.34))}px`,
+                              fontSize: `${Math.max(4.5, Math.round(qrSizePercent * 0.25))}px`,
                             }}
                             className="font-extrabold text-slate-900 leading-none tracking-tight whitespace-nowrap"
                           >
@@ -1049,7 +1038,7 @@ export function PrintSheetModal({
                           </div>
                           <span
                             style={{
-                              fontSize: `${Math.max(5, Math.round(qrSizePercent * 0.32))}px`,
+                              fontSize: `${Math.max(4.5, Math.round(qrSizePercent * 0.23))}px`,
                             }}
                             className="w-full text-center py-[2px] rounded bg-emerald-700 text-white font-extrabold leading-none tracking-tight whitespace-nowrap"
                           >
@@ -1116,17 +1105,17 @@ export function PrintSheetModal({
       </div>
 
       {/* Actual Printable Area (only visible when printing via browser dialog — always uses Official A5 Twibbon) */}
-      <div className="hidden print:flex fixed inset-0 bg-white items-center justify-center z-[9999]">
+      <div className="hidden print:flex fixed inset-0 w-[297mm] h-[210mm] bg-white items-center justify-center z-[9999] overflow-hidden">
         {paperMode === "A4_2UP" ? (
-          <div className="w-full h-full grid grid-cols-2 gap-4 items-center justify-items-center">
+          <div className="w-[297mm] h-[210mm] p-[3mm] grid grid-cols-2 gap-[3mm] items-stretch justify-items-stretch">
             {[photo1, photo2].map((p, idx) => (
               <div
                 key={idx}
-                className={`relative w-full h-full flex items-center justify-center ${showCutGuides ? "border border-dashed border-slate-400 p-1" : ""
+                className={`relative w-full h-full flex items-center justify-center overflow-hidden ${showCutGuides ? "border border-dashed border-slate-400 p-[1mm]" : ""
                   }`}
               >
                 {p && (
-                  <div className="relative h-full aspect-[721/1024] max-w-full overflow-hidden bg-white">
+                  <div className="relative h-full w-auto aspect-[721/1024] max-w-full overflow-hidden bg-white">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={p.rawUrl}
@@ -1142,11 +1131,11 @@ export function PrintSheetModal({
                     {showPersonalQr && (
                       <div
                         style={{ width: `${qrSizePercent}%` }}
-                        className="absolute bottom-[2%] left-[3%] bg-white px-[1.5%] py-[1.2%] rounded-lg border border-slate-300 flex flex-col items-center gap-0.5"
+                        className="absolute bottom-[1.4%] left-[1.5%] bg-white px-[1.2%] py-[1%] rounded-lg border border-slate-300 flex flex-col items-center gap-0.5 overflow-hidden"
                       >
                         <span
                           style={{
-                            fontSize: `${Math.max(7, Math.round(qrSizePercent * 0.52))}px`,
+                            fontSize: `${Math.max(6, Math.round(qrSizePercent * 0.42))}px`,
                           }}
                           className="font-extrabold text-slate-900 leading-none whitespace-nowrap"
                         >
