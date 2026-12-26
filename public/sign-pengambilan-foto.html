@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign A4 Landscape — Sesi Foto &amp; Pengambilan Foto</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .toolbar {
+      width: 297mm;
+      max-width: 100%;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toolbar h1 { font-size: 15px; font-weight: 800; color: #ffffff; }
+    .toolbar p { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+    .btn-print {
+      background: #059669;
+      color: #ffffff;
+      border: none;
+      border-radius: 12px;
+      padding: 10px 22px;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .page-label {
+      width: 297mm;
+      max-width: 100%;
+      font-size: 11px;
+      font-weight: 800;
+      color: #fcd34d;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+    }
+
+    /* Lembar A4 Landscape (297mm x 210mm) — Clean, Center, Executive */
+    .a4-landscape {
+      width: 297mm;
+      height: 210mm;
+      background: #ffffff;
+      color: #0b132b;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      text-align: center;
+      padding: 18mm 22mm 16mm;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      border-radius: 4px;
+      page-break-after: always;
+    }
+    .a4-landscape:last-of-type { page-break-after: auto; }
+
+    /* Bingkai ganda tipis elegan */
+    .frame-outer {
+      position: absolute;
+      inset: 9mm;
+      border: 0.7mm solid #0b132b;
+      border-radius: 3mm;
+      pointer-events: none;
+    }
+    .frame-inner {
+      position: absolute;
+      inset: 11.2mm;
+      border: 0.35mm solid #d4af37;
+      border-radius: 2mm;
+      pointer-events: none;
+    }
+
+    /* Header Tengah */
+    .header {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3.5mm;
+    }
+    .logo-pair {
+      display: inline-flex;
+      align-items: center;
+      gap: 4.5mm;
+    }
+    .logo-pair img {
+      width: 13mm;
+      height: 13mm;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+    }
+    .logo-divider {
+      width: 0.4mm;
+      height: 9mm;
+      background: #cbd5e1;
+    }
+    .adv-box {
+      width: 13mm;
+      height: 13mm;
+      border-radius: 3mm;
+      background: #0b132b;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .event-name {
+      font-size: 10.5pt;
+      font-weight: 700;
+      letter-spacing: 2.6px;
+      color: #64748b;
+      text-transform: uppercase;
+      outline: none;
+    }
+
+    /* Konten Utama 100% Center */
+    .hero {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5.5mm;
+      width: 100%;
+    }
+    .eyebrow {
+      font-size: 11.5pt;
+      font-weight: 800;
+      letter-spacing: 4px;
+      color: #b45309;
+      text-transform: uppercase;
+      outline: none;
+    }
+    .title-main {
+      font-size: 60pt;
+      font-weight: 900;
+      color: #0b132b;
+      letter-spacing: 1.5px;
+      line-height: 1;
+      text-transform: uppercase;
+      outline: none;
+    }
+    .title-main.large {
+      font-size: 78pt;
+      letter-spacing: 2.5px;
+    }
+    .accent-line {
+      width: 44mm;
+      height: 1.2mm;
+      background: #d4af37;
+      border-radius: 99px;
+    }
+    .subtitle {
+      font-size: 15.5pt;
+      font-weight: 600;
+      color: #334155;
+      letter-spacing: 0.3px;
+      max-width: 225mm;
+      line-height: 1.4;
+      outline: none;
+    }
+
+    /* Footer Tengah Bersih */
+    .footer {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4mm;
+      font-size: 10pt;
+      font-weight: 700;
+      letter-spacing: 1.6px;
+      color: #64748b;
+      text-transform: uppercase;
+    }
+    .footer strong {
+      color: #0b132b;
+      font-weight: 800;
+    }
+    .footer .dot {
+      color: #d4af37;
+    }
+
+    @media print {
+      @page { size: A4 landscape; margin: 0; }
+      body {
+        background: #ffffff;
+        padding: 0;
+        gap: 0;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .toolbar, .page-label { display: none !important; }
+      .a4-landscape {
+        box-shadow: none;
+        border-radius: 0;
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <h1>Sign A4 Landscape — SESI FOTO &amp; PENGAMBILAN FOTO (2 Halaman)</h1>
+      <p>Desain bersih, simetris 100% center, dan profesional. Klik teks apa saja jika ingin diedit sebelum cetak.</p>
+    </div>
+    <button class="btn-print" onclick="window.print()">
+      🖨️ Cetak 2 Halaman A4 Landscape
+    </button>
+  </div>
+
+  <!-- HALAMAN 1: SESI FOTO -->
+  <div class="page-label">Halaman 1 — SESI FOTO (Untuk Peserta yang Akan Berfoto)</div>
+  <div class="a4-landscape">
+    <div class="frame-outer"></div>
+    <div class="frame-inner"></div>
+
+    <div class="header">
+      <div class="logo-pair">
+        <img src="/logo-alfatih.jpg" alt="Yayasan Al Fatih" />
+        <span class="logo-divider"></span>
+        <span class="adv-box">
+          <svg viewBox="0 0 128 128" width="26" height="26" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M70 22V66L50 106H28L70 22Z" fill="#FFFFFF" />
+            <rect x="78" y="22" width="22" height="84" fill="#FFFFFF" />
+          </svg>
+        </span>
+      </div>
+      <div class="event-name" contenteditable="true" spellcheck="false">
+        Khitan Massal Yayasan Cahaya Teladan Al Fatih • 26 Desember 2026
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="eyebrow" contenteditable="true" spellcheck="false">Area Photobooth Resmi</div>
+      <div class="title-main large" contenteditable="true" spellcheck="false">SESI FOTO</div>
+      <div class="accent-line"></div>
+      <div class="subtitle" contenteditable="true" spellcheck="false">
+        Khusus Peserta Khitan yang Akan Berfoto • Mohon Antre dengan Tertib
+      </div>
+    </div>
+
+    <div class="footer">
+      <strong>Adverta Media</strong>
+      <span class="dot">•</span>
+      <span>adverta-khitan.vercel.app</span>
+    </div>
+  </div>
+
+  <!-- HALAMAN 2: PENGAMBILAN FOTO -->
+  <div class="page-label">Halaman 2 — PENGAMBILAN FOTO (Untuk Foto yang Sudah Dicetak)</div>
+  <div class="a4-landscape">
+    <div class="frame-outer"></div>
+    <div class="frame-inner"></div>
+
+    <div class="header">
+      <div class="logo-pair">
+        <img src="/logo-alfatih.jpg" alt="Yayasan Al Fatih" />
+        <span class="logo-divider"></span>
+        <span class="adv-box">
+          <svg viewBox="0 0 128 128" width="26" height="26" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M70 22V66L50 106H28L70 22Z" fill="#FFFFFF" />
+            <rect x="78" y="22" width="22" height="84" fill="#FFFFFF" />
+          </svg>
+        </span>
+      </div>
+      <div class="event-name" contenteditable="true" spellcheck="false">
+        Khitan Massal Yayasan Cahaya Teladan Al Fatih • 26 Desember 2026
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="eyebrow" contenteditable="true" spellcheck="false">Meja Layanan Cetak &amp; Digital</div>
+      <div class="title-main" contenteditable="true" spellcheck="false">PENGAMBILAN FOTO</div>
+      <div class="accent-line"></div>
+      <div class="subtitle" contenteditable="true" spellcheck="false">
+        Khusus Pengambilan Foto yang Sudah Dicetak &amp; Bantuan Scan QR
+      </div>
+    </div>
+
+    <div class="footer">
+      <strong>Adverta Media</strong>
+      <span class="dot">•</span>
+      <span>adverta-khitan.vercel.app</span>
+    </div>
+  </div>
+</body>
+</html>

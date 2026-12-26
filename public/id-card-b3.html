@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ID Card Panitia B3 (95×135mm) — Depan &amp; Belakang</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Plus+Jakarta+Sans:wght@600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .toolbar {
+      width: 100%;
+      max-width: 210mm;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toolbar h1 { font-size: 15px; font-weight: 800; color: #ffffff; }
+    .toolbar p { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+    .btn-print {
+      background: #059669;
+      color: #ffffff;
+      border: none;
+      border-radius: 12px;
+      padding: 10px 22px;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .sheet-label {
+      width: 210mm;
+      font-size: 11px;
+      font-weight: 800;
+      color: #fcd34d;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+    }
+
+    /* Lembar A4 (210mm x 297mm) berisi 4 ID Card B3 (95mm x 135mm) */
+    .a4-sheet {
+      width: 210mm;
+      height: 297mm;
+      background: #ffffff;
+      padding: 9mm 7mm;
+      display: grid;
+      grid-template-columns: repeat(2, 95mm);
+      grid-template-rows: repeat(2, 135mm);
+      justify-content: space-between;
+      align-content: space-between;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      border-radius: 6px;
+      page-break-after: always;
+    }
+    .a4-sheet:last-of-type { page-break-after: auto; }
+
+    /* Kartu B3 (95mm x 135mm) memakai desain Mega Mendung asli */
+    .id-card {
+      width: 95mm;
+      height: 135mm;
+      position: relative;
+      overflow: hidden;
+      border: 0.35mm dashed #94a3b8;
+      border-radius: 3.5mm;
+      background-color: #050505;
+      background-size: 100% 100%;
+      background-position: center;
+      background-repeat: no-repeat;
+    }
+    .id-card.front {
+      background-image: url('/idcard/front.jpg');
+    }
+    .id-card.back {
+      background-image: url('/idcard/back.jpg');
+    }
+
+    /* Bingkai emas tipis halus agar tampilan cetak lebih rapi & mewah */
+    .card-frame {
+      position: absolute;
+      inset: 2mm;
+      border: 0.25mm solid rgba(212, 175, 55, 0.35);
+      border-radius: 2.5mm;
+      pointer-events: none;
+      z-index: 6;
+    }
+
+    /* Tutup logo lama di kiri atas & teks PANITIA lama agar bersih */
+    .mask-old-logo {
+      position: absolute;
+      top: 6.2%;
+      left: 0;
+      width: 26%;
+      height: 7.8%;
+      background: linear-gradient(180deg, #070707 0%, #050505 100%);
+      border-radius: 0 3mm 3mm 0;
+      z-index: 2;
+      pointer-events: none;
+    }
+    .mask-old-panitia {
+      position: absolute;
+      left: 16%;
+      top: 41%;
+      width: 10%;
+      height: 35%;
+      background: radial-gradient(ellipse at center, #050505 68%, transparent 100%);
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    /* Logo 2 resmi di TENGAH atas */
+    .center-logos {
+      position: absolute;
+      top: 10.5mm;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 6;
+      display: inline-flex;
+      align-items: center;
+      gap: 2mm;
+      background: #ffffff;
+      padding: 1.1mm 2.8mm;
+      border-radius: 99px;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+    }
+    .center-logos img {
+      width: 6.6mm;
+      height: 6.6mm;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+    }
+    .center-logos .adv-dot {
+      width: 6.6mm;
+      height: 6.6mm;
+      border-radius: 50%;
+      background: #020617;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Strip merah vertikal penuh di sisi kiri: 26 (atas) • PANITIA (tengah) • 2026 (bawah) */
+    .left-red-strip {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 12.5mm;
+      background: linear-gradient(180deg, #991b1b 0%, #b91c1c 45%, #7f1d1d 100%);
+      border-right: 0.45mm solid rgba(212, 175, 55, 0.7);
+      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.55);
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6mm 0 6.5mm;
+      pointer-events: none;
+    }
+    .strip-date {
+      font-family: 'Cinzel', Georgia, serif;
+      font-size: 12pt;
+      font-weight: 900;
+      color: #fde68a;
+      letter-spacing: 0.5px;
+      line-height: 1;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    }
+    .strip-line {
+      width: 0.4mm;
+      height: 10mm;
+      background: linear-gradient(180deg, transparent, rgba(253, 230, 138, 0.8), transparent);
+    }
+    .strip-panitia {
+      font-family: 'Cinzel', Georgia, serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2.6mm;
+      font-size: 10.8pt;
+      font-weight: 900;
+      color: #ffffff;
+      line-height: 1;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+    }
+    .strip-year {
+      font-family: 'Cinzel', Georgia, serif;
+      font-size: 7.8pt;
+      font-weight: 800;
+      color: #fde68a;
+      letter-spacing: 1px;
+      line-height: 1;
+      text-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
+    }
+
+    /* Spotlight halus di belakang potret agar foto menyatu elegan dengan batik */
+    .portrait-glow {
+      position: absolute;
+      top: 20mm;
+      left: 25mm;
+      right: 12mm;
+      bottom: 32mm;
+      background: radial-gradient(circle at 50% 42%, rgba(212, 175, 55, 0.18) 0%, rgba(15, 23, 42, 0.08) 52%, transparent 72%);
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    /* Area Potret Pas Dada (di kanan teks vertikal PANITIA, tepat berhenti di atas garis emas kotak nama) */
+    .portrait-wrap {
+      position: absolute;
+      left: 25mm;
+      right: 12mm;
+      top: 21mm;
+      bottom: 32mm;
+      z-index: 3;
+      overflow: hidden;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 80%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 80%, transparent 100%);
+    }
+    .portrait-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 20%;
+      filter: contrast(1.04) saturate(1.03) drop-shadow(0 5px 12px rgba(0, 0, 0, 0.6));
+      display: block;
+    }
+
+    /* Monogram elegan khusus jika belum ada foto (N. Indra Wijaya) */
+    .monogram-wrap {
+      position: absolute;
+      left: 25mm;
+      right: 12mm;
+      top: 28mm;
+      bottom: 38mm;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2.2mm;
+    }
+    .monogram-circle {
+      width: 28mm;
+      height: 28mm;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #1e293b, #090d1a);
+      border: 0.65mm solid #d4af37;
+      box-shadow: 0 0 18px rgba(212, 175, 55, 0.25), inset 0 0 10px rgba(0, 0, 0, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 19pt;
+      font-weight: 900;
+      letter-spacing: 1px;
+      color: #fde68a;
+    }
+    .monogram-sub {
+      font-size: 6pt;
+      font-weight: 800;
+      letter-spacing: 1.4px;
+      color: rgba(253, 230, 138, 0.85);
+      text-transform: uppercase;
+    }
+
+    /* Kotak Nama — presisi 100% di dalam kotak navy berbingkai emas */
+    .name-plate {
+      position: absolute;
+      left: 18%;
+      right: 17%;
+      bottom: 16.6%;
+      height: 6.8%;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0 2mm;
+      overflow: hidden;
+    }
+    .name-text {
+      font-size: 8.8pt;
+      font-weight: 900;
+      color: #ffffff;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      line-height: 1.05;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      outline: none;
+      white-space: nowrap;
+    }
+    .role-sub {
+      font-size: 4.8pt;
+      font-weight: 700;
+      letter-spacing: 1.3px;
+      color: #fde68a;
+      text-transform: uppercase;
+      line-height: 1;
+      margin-top: 0.7mm;
+      outline: none;
+    }
+
+    /* Footer kecil profesional di sisi belakang (tanpa menutup logo Adverta Media) */
+    .back-badge-top {
+      position: absolute;
+      top: 16mm;
+      left: 8mm;
+      right: 8mm;
+      z-index: 4;
+      text-align: center;
+      font-size: 6.5pt;
+      font-weight: 800;
+      letter-spacing: 1.8px;
+      color: rgba(253, 230, 138, 0.9);
+      text-transform: uppercase;
+    }
+    .back-info-bottom {
+      position: absolute;
+      bottom: 15.5mm;
+      left: 8mm;
+      right: 8mm;
+      z-index: 4;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.2mm;
+    }
+    .back-divider {
+      width: 22mm;
+      height: 0.4mm;
+      background: linear-gradient(90deg, transparent, #d4af37, transparent);
+      margin-bottom: 1mm;
+    }
+    .back-event {
+      font-size: 7pt;
+      font-weight: 800;
+      letter-spacing: 0.9px;
+      color: #ffffff;
+      text-transform: uppercase;
+    }
+    .back-meta {
+      font-size: 6pt;
+      font-weight: 600;
+      color: #cbd5e1;
+      letter-spacing: 0.4px;
+    }
+
+    @media print {
+      @page { size: A4 portrait; margin: 0; }
+      body {
+        background: #ffffff;
+        padding: 0;
+        gap: 0;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .toolbar, .sheet-label { display: none !important; }
+      .a4-sheet {
+        box-shadow: none;
+        border-radius: 0;
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <h1>ID Card Panitia B3 (95 × 135 mm) — Desain Mega Mendung</h1>
+      <p>4 Kartu B3 per lembar A4 (Depan &amp; Belakang). Klik nama/jabatan jika ingin diedit sebelum cetak.</p>
+    </div>
+    <button class="btn-print" onclick="window.print()">
+      🖨️ Cetak A4 (Depan &amp; Belakang)
+    </button>
+  </div>
+
+  <div class="sheet-label">Halaman 1 — Sisi Depan (4 Kartu B3 • 95 × 135 mm)</div>
+  <div class="a4-sheet" id="frontSheet"></div>
+
+  <div class="sheet-label">Halaman 2 — Sisi Belakang (4 Kartu B3 • Adverta Media)</div>
+  <div class="a4-sheet" id="backSheet"></div>
+
+  <script>
+    const advertaWhiteSvg = `<svg viewBox="0 0 128 128" width="13" height="13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M70 22V66L50 106H28L70 22Z" fill="#FFFFFF"/><rect x="78" y="22" width="22" height="84" fill="#FFFFFF"/></svg>`;
+
+    const members = [
+      {
+        name: "ADITYA PUTRA",
+        initial: "AP",
+        role: "ADVERTA MEDIA",
+        photo: "/idcard/aditya.png",
+        style: "object-position: center 34%; transform: scale(1.22); transform-origin: center 32%;"
+      },
+      {
+        name: "CHIKA ALFIONI",
+        initial: "CA",
+        role: "ADVERTA MEDIA",
+        photo: "/idcard/chika.png",
+        style: "object-position: center 36%; transform: scale(1.36); transform-origin: center 34%;"
+      },
+      {
+        name: "N. INDRA WIJAYA",
+        initial: "NI",
+        role: "ADVERTA MEDIA",
+        photo: "/idcard/indra.png",
+        style: "object-position: center 36%; transform: scale(1.24); transform-origin: center 34%;"
+      },
+      {
+        name: "MUHAMMAD RIDWAN",
+        initial: "MR",
+        role: "ADVERTA MEDIA",
+        photo: "/idcard/ridwan.png",
+        style: "object-position: center 18%; transform: scale(1.06); transform-origin: center top;"
+      }
+    ];
+
+    document.getElementById("frontSheet").innerHTML = members.map((m) => `
+      <div class="id-card front">
+        <div class="mask-old-logo"></div>
+        <div class="mask-old-panitia"></div>
+        <div class="center-logos">
+          <img src="/logo-alfatih.jpg" alt="Al Fatih" />
+          <span class="adv-dot">${advertaWhiteSvg}</span>
+        </div>
+        <div class="left-red-strip">
+          <div class="strip-date">26</div>
+          <div class="strip-line"></div>
+          <div class="strip-panitia">
+            <span>P</span><span>A</span><span>N</span><span>I</span><span>T</span><span>I</span><span>A</span>
+          </div>
+          <div class="strip-line"></div>
+          <div class="strip-year">2026</div>
+        </div>
+        <div class="portrait-glow"></div>
+
+        ${m.photo ? `
+          <div class="portrait-wrap">
+            <img src="${m.photo}" alt="${m.name}" style="${m.style}" />
+          </div>
+        ` : `
+          <div class="monogram-wrap">
+            <div class="monogram-circle">${m.initial}</div>
+            <div class="monogram-sub">OFFICIAL CREW</div>
+          </div>
+        `}
+
+        <div class="name-plate">
+          <div class="name-text" contenteditable="true" spellcheck="false">${m.name}</div>
+          <div class="role-sub" contenteditable="true" spellcheck="false">${m.role}</div>
+        </div>
+      </div>
+    `).join("");
+
+    document.getElementById("backSheet").innerHTML = members.map(() => `
+      <div class="id-card back"></div>
+    `).join("");
+  </script>
+</body>
+</html>
